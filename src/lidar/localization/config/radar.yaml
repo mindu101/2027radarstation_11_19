@@ -1,0 +1,64 @@
+# 所有长度为米、时间为秒；修改后重启节点生效（不使用动态参数热更新）。
+map_frame: map             # 地面坐标系，Z 向上，地面高度为 0
+lidar_frame: ws_scan       # 必须与驱动 PointCloud2.header.frame_id 完全一致
+min_range: 0.1            # 雷达原点到点的三维距离；剔除 <0.1m 的近点，非地面高度
+
+localization:
+  input_topic: /ws_points_raw
+  mode: fixed             # fixed: YAML 外参；external: 等待 external_transform 一次性初始化
+  # p_map = Rz(yaw) Ry(pitch) Rx(roll) * p_lidar + translation
+  # translation 是雷达原点在 map 下的位置（m），rotation_rpy_deg 顺序为 roll,pitch,yaw（度）
+  # 以下为实验室示例；实机必须按安装位置/朝向设置，零外参不代表已完成标定。
+  translation: [0.0, 0.0, 0.0]
+  rotation_rpy_deg: [0.0, 0.0, 0.0]
+  background_duration: 4.0       # 从首个非空点云起，按采集时间积累的背景时长
+  background_min_frames: 5      # 至少接收这些非空帧才能建立背景，防止启动时断流误完成
+  angular_grid_deg: 0.4         # 雷达坐标下方位角/俯仰角桶宽，每桶保留最远点
+  background_voxel_size: 0.03   # 背景体素边长，0 禁用；背景完成后保持不变
+
+foreground_Kdtree:
+  background_distance: 0.18     # 点到背景最近邻的距离 <= 此值认为是背景
+  far_distance_threshold: 8.0   # 仅距离雷达 > 此值的前景参与低频累积；高频依然全距离
+  accumulated_hz: 2.0          # 低频发布频率，范围 1~5Hz；随输入点云触发，断流不重复发旧窗口
+  accumulation_window_sec: 0.6  # 滑动窗口时长，与发布周期独立；保留 (t-window,t]，发布后不清空
+  max_accumulated_frames: 100   # 窗口帧数保护上限；达到上限会告警并移除最早帧
+  voxel_size: 0.03             # 单帧前景体素边长，0 禁用
+  accumulated_voxel_size: 0.03 # 累积点云体素边长，0 禁用
+
+cluster:
+  high_tolerance: 0.25         # 高频欧式聚类相邻点最大连接距离
+  low_tolerance: 0.35          # 远距离累积路允许更稀疏的点间距
+  high_min_points: 6           # 单帧目标的最少点数
+  low_min_points: 6            # 累积目标的最少点数；可独立调节
+  max_points: 100000           # 单个聚类最大点数，抑制超大背景残留
+  enable_size_filter: true
+  min_size: [0.10, 0.08, 0.08]  # map 对齐框的 [水平长边,水平短边,高度] 下限
+  max_size: [2.0, 1.5, 1.8]     # 尺寸上限，实验室起始值，需要用机器人点云调整
+  enable_ground_filter: true
+  min_bottom_height: -0.15     # 包围框底部在 map 下的最低 Z；容忍地面/外参误差
+  max_bottom_height: 0.5       # 框底部最高 Z；仅筛选地面目标，不能代替准确外参
+  high_marker_lifetime: 0.3    # 高频框显示寿命
+  low_marker_lifetime: 1.5     # 低频框显示寿命（若 1Hz 建议 >1s）
+
+kalman_filter:
+  nms_distance_threshold: 0.7  # 低频框与高频框中心 XY 距离小于此值时丢弃低频框
+  nms_time_window: 0.1         # 低频窗口终点之前 100ms 的高频观测参与仲裁
+  reorder_delay: 0.12          # 接收后最多等待重排的正常缓冲量，容忍两路回调先后颠倒
+  min_confirm_hits: 3          # 同一来源连续有效命中次数；另一来源漏检不清零
+  high_confirmation_gap: 0.35  # 高频两次命中超过此间隔则重新累计该来源确认次数
+  low_confirmation_gap: 1.5    # 允许 1Hz 低频连续确认；需大于实际低频周期
+  high_lost_timeout: 0.8       # 最近高频观测的有效跟踪寿命
+  low_lost_timeout: 3.0        # 最近低频观测的有效跟踪寿命；任一路尚有效就保留轨迹
+  association_distance: 1.2   # 预测中心到观测中心的最大 XY 关联距离
+  mahalanobis_gate: 9.21       # 二维马氏距离平方门限，按 KF 不确定度进行门控
+  acceleration_std: 2.0       # 过程噪声加速度标准差，单位 m/s²；越大越易跟随机动
+  high_measurement_std: 0.12   # 高频位置观测标准差，单位 m
+  low_measurement_std: 0.35    # 累积拖影位置不确定性更大，降低它对速度的影响
+  initial_position_std: 0.3    # 新轨迹位置标准差，单位 m
+  initial_velocity_std: 2.0    # 新轨迹速度标准差，单位 m/s，初始速度设 0
+  publish_hz: 10.0            # 状态与预测可视化输出频率，独立于低频观测
+  prediction_horizon: 0.5     # 速度箭头终点 = 当前滤波位置 + 速度 * 此时间
+  predicted_after: 0.25       # 距最近命中超过此时间标注为预测状态
+  marker_lifetime: 0.3        # 跟踪节点断流时 Marker 自动消失
+  max_pending_frames: 200     # 重排缓冲与高频历史容量保护
+  max_tracks: 100             # 轨迹数量保护，包含尚未确认的目标

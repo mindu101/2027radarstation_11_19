@@ -1,0 +1,15 @@
+<launch>
+  <arg name="config" default="$(find et3_localization)/config/radar.yaml" />
+  <arg name="rviz" default="false" />
+  <arg name="namespace" default="radar" />
+  <group ns="$(arg namespace)">
+    <rosparam command="load" file="$(arg config)" />
+    <node pkg="et3_localization" type="localization_node" name="localization" output="screen" required="true" />
+    <node pkg="et3_foreground" type="foreground_node" name="foreground_Kdtree" output="screen" required="true" />
+    <node pkg="et3_cluster" type="cluster_node" name="cluster" output="screen" required="true" />
+    <node pkg="et3_kalman" type="kalman_filter_node" name="kalman_filter" output="screen" required="true" />
+  </group>
+  <node if="$(arg rviz)" pkg="et3_localization" type="et3_rviz" name="et3_rviz" args="-d $(find et3_localization)/rviz/radar.rviz">
+    <env name="DISABLE_ROS1_EOL_WARNINGS" value="1" />
+  </node>
+</launch>

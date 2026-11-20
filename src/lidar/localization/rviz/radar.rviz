@@ -1,0 +1,89 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+  - Class: rviz/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 30; 34; 42
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Grid
+      Name: Ground grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 30
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz/TF
+      Name: Fixed radar TF
+      Enabled: true
+      Show Names: true
+      Show Axes: true
+    - Class: rviz/PointCloud2
+      Name: Frozen background
+      Enabled: true
+      Topic: /radar/background
+      Queue Size: 1
+      Color Transformer: FlatColor
+      Color: 120; 125; 135
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 2
+      Value: true
+    - Class: rviz/PointCloud2
+      Name: Full range 10Hz foreground
+      Enabled: true
+      Topic: /radar/foreground/high_cloud
+      Queue Size: 2
+      Color Transformer: FlatColor
+      Color: 0; 220; 255
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 4
+      Value: true
+    - Class: rviz/PointCloud2
+      Name: Far accumulated foreground
+      Enabled: true
+      Topic: /radar/foreground/low_cloud
+      Queue Size: 2
+      Color Transformer: FlatColor
+      Color: 255; 150; 30
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 3
+      Value: true
+    - Class: rviz/MarkerArray
+      Name: High observations cyan
+      Enabled: true
+      Marker Topic: /radar/markers/high
+      Queue Size: 10
+    - Class: rviz/MarkerArray
+      Name: Low observations orange
+      Enabled: true
+      Marker Topic: /radar/markers/low
+      Queue Size: 10
+    - Class: rviz/MarkerArray
+      Name: KF tracks and velocity
+      Enabled: true
+      Marker Topic: /radar/markers/tracks
+      Queue Size: 10
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Distance: 12
+      Pitch: 0.7
+      Yaw: 0.6
+      Focal Point:
+        X: 0
+        Y: 5
+        Z: 0
+  Tools:
+    - Class: rviz/Interact
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+Window Geometry:
+  Width: 1280
+  Height: 800

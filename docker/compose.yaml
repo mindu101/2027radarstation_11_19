@@ -1,0 +1,20 @@
+# 复用 /home/mindu/radar 的 Noetic 开发服务和镜像；新增挂载，不改动其源工程。
+name: et3-ca016
+services:
+  et3:
+    extends:
+      file: /home/mindu/radar/radar_docker/compose.dev.yaml
+      service: learner
+    working_dir: /work/et3_ws
+    environment:
+      ROS_MASTER_URI: ${ET3_ROS_MASTER_URI:-http://127.0.0.1:11321}
+      ROS_IP: 127.0.0.1
+      ROS_HOME: /work/et3_ws/.logs/ros
+      DISPLAY: ${DISPLAY:-:0}
+      QT_X11_NO_MITSHM: '1'
+      LIBGL_ALWAYS_SOFTWARE: ${ET3_SOFTWARE_RENDERING:-1}
+      XAUTHORITY: /tmp/et3.xauthority
+    volumes:
+      - /home/mindu/ET3_CA016:/work/et3_ws
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    command: [sleep, infinity]

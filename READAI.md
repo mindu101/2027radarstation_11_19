@@ -3,7 +3,7 @@
 我目前决定只写雷达的部分，运行只在/home/mindu/radar里面的容器里运行
 根据参考/home/mindu/T-DT_Radar/src/lidar和/home/mindu/radar/radar_docker/dev_ws/src/radar_learning，把我新建的文件夹的骨架填充一下，要求符合/home/mindu/radar/radar_docker这个docker的依赖关系，/home/mindu/radar/radar_docker/dev_ws/src/radar_learning/src是我亲手写的，但是存在很多问题，可以修改的更加解耦合和具有健壮性，但是注释要说清楚，我希望能绝大多数需要调整的参数都能在yaml里直接调而不是说要在源代码里一个一个改。
 只改雷达部分，其他部分可以先不考虑
-只能在/home/mindu/ET3_CA016的文件夹里改
+只能在/home/mindu/ET3_CA016的文件夹里改，目前就按照我新建的文件夹那个架构来
 我依次介绍一下我的每个文件夹的想法：
 首先是整体的ros节点流向图：
 点云数据先进入localization，完成定向，完成发送TF的初始化
