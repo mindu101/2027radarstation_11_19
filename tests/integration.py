@@ -84,6 +84,16 @@ try:
                                input_topic='/qa/raw', background_voxel_size=0.)
     cfg['foreground_Kdtree'].update(far_distance_threshold=3., accumulated_hz=1.,
                                    accumulation_window_sec=1.2, voxel_size=0., accumulated_voxel_size=0.)
+    # 合成目标只有约 0.2m 高，近处目标的采样点间隔为 0.12m。
+    # 用测试专用的尺寸和聚类门限，避免现场调参改变测试目标的可检测性。
+    cfg['cluster'].update(
+        high_tolerance=0.25,
+        low_tolerance=0.35,
+        high_min_points=6,
+        low_min_points=6,
+        min_size=[0.10, 0.08, 0.08],
+        max_size=[2.0, 1.5, 1.8],
+    )
     config = LOGS / 'pipeline.yaml'
     config.write_text(yaml.safe_dump(cfg))
     topics = {k: watch('/radar/' + k, cls) for k, cls in [
@@ -162,7 +172,11 @@ try:
     tp=rospy.Publisher('/qa_rate/extrinsics',TransformStamped,queue_size=1,latch=True)
     cp=rospy.Publisher('/qa_rate/cloud_map',PointCloud2,queue_size=40)
     wait(lambda:bp.get_num_connections() and tp.get_num_connections() and cp.get_num_connections(),what='rate subscribers')
-    tf=TransformStamped();tf.header.frame_id='map';tf.child_frame_id='ws_scan';tf.transform.rotation.w=1.;tp.publish(tf)
+    transform = TransformStamped()
+    transform.header.frame_id = 'map'
+    transform.child_frame_id = 'ws_scan'
+    transform.transform.rotation.w = 1.
+    tp.publish(transform)
     bp.publish(pc.create_cloud_xyz32(Header(stamp=rospy.Time.from_sec(999),frame_id='map'),[(6,0,0)]))
     time.sleep(.15)
     for i in range(31):
@@ -186,13 +200,23 @@ try:
         wait(lambda: all(pub.get_num_connections() for pub in pubs),what=name+' subscriber')
         return p,pubs,values
     def obs(pub, source, x=None, stamp=None, support=None):
-        m=DetectionArray();m.header=Header(stamp=stamp or rospy.Time.now(),frame_id='map')
-        m.source=source;m.window_start=support or m.header.stamp;m.frame_count=1
+        message = DetectionArray()
+        message.header = Header(stamp=stamp or rospy.Time.now(), frame_id='map')
+        message.source = source
+        message.window_start = support or message.header.stamp
+        message.frame_count = 1
         if x is not None:
-            d=Detection();d.position.x=x;d.position.z=.3;d.size.x=.5;d.size.y=.4;d.size.z=.6;d.point_count=20
-            d.latest_stamp=support or m.header.stamp;m.detections=[d]
-        pub.publish(m)
-        return m.header.stamp
+            detection = Detection()
+            detection.position.x = x
+            detection.position.z = .3
+            detection.size.x = .5
+            detection.size.y = .4
+            detection.size.z = .6
+            detection.point_count = 20
+            detection.latest_stamp = support or message.header.stamp
+            message.detections = [detection]
+        pub.publish(message)
+        return message.header.stamp
 
     p,pubs,values=tracker('qa_high')
     for _ in range(2):obs(pubs[0],0,2.);time.sleep(.16)
@@ -212,7 +236,9 @@ try:
         obs(pubs[0],0,stamp=stamp)
         if i%10==0 and i<=20:obs(pubs[1],1,10.,stamp=stamp)
         time.sleep(.1)
-        if i<20:check(not any(m.targets for m in values),'low tentative remains unpublished at step '+str(i)) if i in (9,19) else None
+        if i in (9, 19):
+            has_confirmed_track = any(message.targets for message in values)
+            check(not has_confirmed_track, f'low tentative remains unpublished at step {i}')
     check(any(m.targets and m.targets[0].last_source==1 for m in values), '1Hz low track reaches three hits while high misses at 10Hz')
     check(values[-1].targets, 'low track survives longer than high timeout between low frames')
     stop(p)

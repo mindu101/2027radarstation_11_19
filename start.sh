@@ -27,8 +27,14 @@ mkdir -p "$ROOT/.logs/live"
 exec 9>"$ROOT/.logs/live/start.lock"
 flock -n 9 || { echo '另一个启动/停止操作正在执行。' >&2; exit 1; }
 docker info >/dev/null
+# 外层 timeout 同时覆盖 rospy.init_node 等待 Master 的阶段，防止设备/ROS 故障时一直卡住。
 run_ros() {
-  "${ET3[@]}" exec -T et3 bash -lc 'set -e; source /opt/ros/noetic/setup.bash; source /work/et3_ws/devel/setup.bash; exec "$@"' et3-live "$@"
+  "${ET3[@]}" exec -T et3 bash -lc '
+    set -e
+    source /opt/ros/noetic/setup.bash
+    source /work/et3_ws/devel/setup.bash
+    exec "$@"
+  ' et3-live "$@"
 }
 stop_pipeline() {
   if [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]; then
@@ -43,8 +49,8 @@ fi
 if [[ "$action" == status ]]; then
   "${DRIVER[@]}" ps
   "${ET3[@]}" ps
-  run_ros python3 /work/et3_ws/scripts/live_check.py raw --timeout 8
-  run_ros python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 8
+  run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py raw --timeout 8
+  run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 8
   exit 0
 fi
 # 先检查桌面前置条件，避免启动到最后才发现无法打开窗口。
@@ -54,12 +60,28 @@ if [[ "$rviz" == true ]]; then
     exit 1
   fi
 fi
+# 重新插线后网卡可能丢失 IPv4，VPN 也可能重新接管路由；不能只检查容器是否运行。
+network_config=$(python3 "$RADAR_ROOT/scripts/radar-network.py" config)
+mapfile -t network_values <<< "$network_config"
+network_interface=${network_values[0]}
+host_cidr=${network_values[1]}
+lidar_ip=${network_values[2]}
+lidar_route=$(ip route get "$lidar_ip" 2>/dev/null || true)
+interface_addresses=$(ip -o -4 address show dev "$network_interface" 2>/dev/null || true)
+host_ip=${host_cidr%/*}
+if [[ " $interface_addresses " != *" $host_cidr "* ||
+      " $lidar_route " != *" dev $network_interface "* ||
+      " $lidar_route " != *" src $host_ip "* ]]; then
+  echo '[网络] 恢复雷达专用网卡地址与直连路由；原网络脚本可能要求输入 sudo 密码。'
+  "$RADAR_ROOT/radar.sh" net-up
+fi
 # 先结束旧链路：旧 roslaunch 可能同时拥有 Master，后面必须重新检查驱动注册。
 stop_pipeline
 if [[ "$build" == true ]]; then
   echo '[1/4] 容器内增量编译……（日志 .logs/live/build.log）'
   if ! "$ROOT/scripts/container.sh" build >"$ROOT/.logs/live/build.log" 2>&1; then
-    tail -60 "$ROOT/.logs/live/build.log"; exit 1
+    tail -60 "$ROOT/.logs/live/build.log"
+    exit 1
   fi
 else
   "${ET3[@]}" up -d et3
@@ -80,26 +102,37 @@ if [[ -z "$("${DRIVER[@]}" ps --status running -q radar)" ]]; then
 fi
 # 容器 healthy 并不保证在当前 Master 注册；旧 Master 重建后须重新启动驱动。
 if ! "${ET3[@]}" exec -T et3 python3 -c '
-import socket,xmlrpc.client
+import socket
+import xmlrpc.client
 socket.setdefaulttimeout(2)
 try:
-    code,_,state=xmlrpc.client.ServerProxy("http://127.0.0.1:11321").getSystemState("/et3_start")
-    ok=code==1 and any(t=="/ws_points_raw" and "/scan_frame" in ns for t,ns in state[0])
+    master = xmlrpc.client.ServerProxy("http://127.0.0.1:11321")
+    status_code, _, system_state = master.getSystemState("/et3_start")
+    driver_registered = status_code == 1 and any(
+        topic == "/ws_points_raw" and "/scan_frame" in node_names
+        for topic, node_names in system_state[0]
+    )
 except Exception:
-    ok=False
-raise SystemExit(0 if ok else 1)
+    driver_registered = False
+raise SystemExit(0 if driver_registered else 1)
 '; then
   echo '驱动未注册到当前 Master，重启驱动以恢复连接。'
   "${DRIVER[@]}" restart radar
 fi
-if ! run_ros python3 /work/et3_ws/scripts/live_check.py raw --timeout 20; then
+if ! run_ros timeout --signal=INT 30s python3 /work/et3_ws/scripts/live_check.py raw --timeout 20; then
   echo "没有真实点云，未启动处理链路。排查命令：$RADAR_ROOT/radar.sh logs" >&2
   exit 1
 fi
-echo '[3/4] 启动处理链路；前 4 秒采集背景，请保持目标区尽量空置。'
-"${ET3[@]}" exec -d et3 bash -lc 'set -e; source /opt/ros/noetic/setup.bash; source /work/et3_ws/devel/setup.bash; exec roslaunch --port=11321 et3_localization radar.launch "rviz:=$1" > /work/et3_ws/.logs/live/launch.log 2>&1' et3-launch "$rviz"
+echo '[3/4] 启动处理链路；按 YAML 配置采集背景，请保持目标区尽量空置。'
+"${ET3[@]}" exec -d et3 bash -lc '
+  set -e
+  source /opt/ros/noetic/setup.bash
+  source /work/et3_ws/devel/setup.bash
+  exec roslaunch --port=11321 et3_localization radar.launch "rviz:=$1" \
+    > /work/et3_ws/.logs/live/launch.log 2>&1
+' et3-launch "$rviz"
 echo '[4/4] 等待背景固定、双频前景与跟踪输出……'
-if ! run_ros python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 30; then
+if ! run_ros timeout --signal=INT 45s python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 30; then
   tail -60 "$ROOT/.logs/live/launch.log"
   echo '链路检查未通过，日志保留在 .logs/live/launch.log。' >&2
   exit 1

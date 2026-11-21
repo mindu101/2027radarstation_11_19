@@ -1,0 +1,17 @@
+# 编辑器单独使用容器，关闭 VS Code 不会停止正在运行的雷达链路。
+name: et3-vscode
+services:
+  editor:
+    extends:
+      file: ../docker/compose.yaml
+      service: et3
+    image: et3-ca016:vscode
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    user: vscode
+    environment:
+      HOME: /home/vscode
+      ROS_HOME: /home/vscode/.ros
+    working_dir: /work/et3_ws
+    command: [sleep, infinity]

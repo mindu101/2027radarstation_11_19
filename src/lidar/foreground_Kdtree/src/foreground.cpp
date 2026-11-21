@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <deque>
 #include <et3_radar/common.hpp>
 #include <et3_radar_msgs/CloudWindow.h>
@@ -7,178 +8,272 @@
 #include <tuple>
 
 class Foreground {
-  ros::NodeHandle nh_, p_{"~"};
-  ros::Subscriber cloud_sub_, background_sub_, tf_sub_;
-  ros::Publisher high_pub_, low_pub_, high_view_, low_view_;
-  pcl::KdTreeFLANN<pcl::PointXYZ> tree_;
-  et3::Cloud::Ptr background_;
-  Eigen::Vector3f origin_ = Eigen::Vector3f::Zero();
-  bool have_tf_ = false;
-  std::string frame_;
-  double min_range_, background_distance_, far_distance_, window_, hz_, leaf_,
-      low_leaf_;
-  int max_frames_;
-  ros::Time previous_, next_low_;
-  struct Frame {
+  ros::NodeHandle node_handle_, private_handle_{"~"};
+  ros::Subscriber cloud_subscriber_, background_subscriber_,
+      extrinsics_subscriber_;
+  // CloudWindow 供聚类使用，普通 PointCloud2 供 RViz 直接显示。
+  ros::Publisher high_window_publisher_, low_window_publisher_;
+  ros::Publisher high_cloud_publisher_, low_cloud_publisher_;
+
+  pcl::KdTreeFLANN<pcl::PointXYZ> background_tree_;
+  et3::Cloud::Ptr background_cloud_;
+  Eigen::Vector3f lidar_origin_in_map_ = Eigen::Vector3f::Zero();
+  bool has_lidar_origin_ = false;
+  std::string map_frame_;
+  double min_range_;
+  double background_distance_;
+  double far_distance_threshold_;
+  double accumulation_window_seconds_;
+  double accumulated_frequency_hz_;
+  double single_frame_voxel_size_;
+  double accumulated_voxel_size_;
+  int max_accumulated_frames_;
+  ros::Time previous_cloud_stamp_, next_low_publish_stamp_;
+
+  struct FarFrame {
     ros::Time stamp;
     et3::Cloud::Ptr cloud;
   };
-  std::deque<Frame> frames_;
-  void transform(const geometry_msgs::TransformStamped::ConstPtr &msg) {
-    if (msg->header.frame_id != frame_)
+  std::deque<FarFrame> far_frames_; // 队首为最早采集的帧。
+
+  // 允许纳秒级时间误差，避免浮点转换让窗口或发布节拍错过边界。
+  static constexpr double kTimestampToleranceSeconds = 1e-8;
+
+  void
+  receiveExtrinsics(const geometry_msgs::TransformStamped::ConstPtr &message) {
+    if (message->header.frame_id != map_frame_) {
       return;
-    const auto &t = msg->transform.translation;
-    origin_ << t.x, t.y, t.z;
-    have_tf_ = origin_.allFinite();
+    }
+    const auto &translation = message->transform.translation;
+    lidar_origin_in_map_ << translation.x, translation.y, translation.z;
+    has_lidar_origin_ = lidar_origin_in_map_.allFinite();
   }
-  void background(const sensor_msgs::PointCloud2::ConstPtr &msg) {
-    if (msg->header.frame_id != frame_) {
+
+  void receiveBackground(const sensor_msgs::PointCloud2::ConstPtr &message) {
+    if (message->header.frame_id != map_frame_) {
       ROS_ERROR("Background frame mismatch");
       return;
     }
     try {
-      auto cloud = et3::decode(*msg);
-      if (cloud->empty())
+      auto received_cloud = et3::decodePointCloud(*message);
+      if (received_cloud->empty()) {
         return;
-      background_ = cloud;
-      tree_.setInputCloud(background_);
-      frames_.clear();
-      next_low_ = ros::Time();
-      ROS_INFO("Background KD-tree ready: %zu points", background_->size());
-    } catch (const std::exception &e) {
-      ROS_ERROR("%s", e.what());
+      }
+      background_cloud_ = received_cloud;
+      background_tree_.setInputCloud(background_cloud_);
+      // 新背景不能和按旧背景剔除出来的前景混用。
+      far_frames_.clear();
+      next_low_publish_stamp_ = ros::Time();
+      ROS_INFO("Background KD-tree ready: %zu points",
+               background_cloud_->size());
+    } catch (const std::exception &error) {
+      ROS_ERROR("%s", error.what());
     }
   }
-  void cloud(const sensor_msgs::PointCloud2::ConstPtr &msg) {
-    if (!background_ || !have_tf_)
+
+  double distanceFromLidar(const pcl::PointXYZ &point) const {
+    // 输入点已在 map 坐标系，必须减去雷达在 map 下的原点才能测距。
+    const Eigen::Vector3f offset =
+        point.getVector3fMap() - lidar_origin_in_map_;
+    return offset.norm();
+  }
+
+  et3::Cloud::Ptr extractForeground(const et3::Cloud &input_cloud) {
+    et3::Cloud::Ptr foreground_cloud(new et3::Cloud);
+    std::vector<int> nearest_point_index(1);
+    std::vector<float> nearest_squared_distance(1);
+    const double squared_background_threshold =
+        background_distance_ * background_distance_;
+    for (const auto &point : input_cloud) {
+      if (distanceFromLidar(point) < min_range_) {
+        continue;
+      }
+
+      // KD-tree 返回平方距离，和平方阈值比较以避免逐点开方。
+      const int neighbors_found = background_tree_.nearestKSearch(
+          point, 1, nearest_point_index, nearest_squared_distance);
+      if (neighbors_found == 0 ||
+          nearest_squared_distance[0] > squared_background_threshold) {
+        foreground_cloud->push_back(point);
+      }
+    }
+    return et3::downsamplePointCloud(foreground_cloud,
+                                     single_frame_voxel_size_);
+  }
+
+  void collectFarFrame(const et3::Cloud &foreground_cloud, ros::Time stamp) {
+    et3::Cloud::Ptr far_cloud(new et3::Cloud);
+    for (const auto &point : foreground_cloud) {
+      const double range = distanceFromLidar(point);
+      if (range > far_distance_threshold_) {
+        far_cloud->push_back(point);
+      }
+    }
+    // 空前景帧也要推进窗口，避免远处目标离开后旧点一直被重复发布。
+    far_frames_.push_back({stamp, far_cloud});
+    while (!far_frames_.empty()) {
+      const double oldest_frame_age =
+          (stamp - far_frames_.front().stamp).toSec();
+      if (oldest_frame_age <
+          accumulation_window_seconds_ - kTimestampToleranceSeconds) {
+        break;
+      }
+      far_frames_.pop_front();
+    }
+    while (static_cast<int>(far_frames_.size()) > max_accumulated_frames_) {
+      far_frames_.pop_front();
+      ROS_WARN_THROTTLE(
+          2, "Accumulation frame cap reached; shorten window or increase cap");
+    }
+  }
+
+  void publishAccumulatedCloud(const std_msgs::Header &header) {
+    et3::Cloud combined_cloud;
+    et3_radar_msgs::CloudWindow accumulated_window;
+    if (accumulated_voxel_size_ > 0) {
+      using VoxelIndex = std::tuple<int, int, int>;
+      struct TimedPoint {
+        pcl::PointXYZ point;
+        ros::Time stamp;
+      };
+      std::map<VoxelIndex, TimedPoint> latest_point_by_voxel;
+      // 按采集时间由旧到新遍历，同格保留最新原始点和时间戳。
+      // 直接求体素重心会失去点的采集来源，使重叠窗口难以判定是否重复命中。
+      for (const auto &far_frame : far_frames_) {
+        for (const auto &point : *far_frame.cloud) {
+          const auto voxel_x =
+              static_cast<int>(std::floor(point.x / accumulated_voxel_size_));
+          const auto voxel_y =
+              static_cast<int>(std::floor(point.y / accumulated_voxel_size_));
+          const auto voxel_z =
+              static_cast<int>(std::floor(point.z / accumulated_voxel_size_));
+          const VoxelIndex voxel_index{voxel_x, voxel_y, voxel_z};
+          latest_point_by_voxel[voxel_index] = {point, far_frame.stamp};
+        }
+      }
+      for (const auto &entry : latest_point_by_voxel) {
+        const auto &timed_point = entry.second;
+        combined_cloud.push_back(timed_point.point);
+        accumulated_window.point_stamps.push_back(timed_point.stamp);
+      }
+    } else {
+      for (const auto &far_frame : far_frames_) {
+        for (const auto &point : *far_frame.cloud) {
+          combined_cloud.push_back(point);
+          accumulated_window.point_stamps.push_back(far_frame.stamp);
+        }
+      }
+    }
+
+    accumulated_window.cloud = et3::encodePointCloud(combined_cloud, header);
+    accumulated_window.window_start =
+        far_frames_.empty() ? header.stamp : far_frames_.front().stamp;
+    accumulated_window.frame_count = far_frames_.size();
+    low_window_publisher_.publish(accumulated_window);
+    low_cloud_publisher_.publish(accumulated_window.cloud);
+  }
+
+  void receiveCloud(const sensor_msgs::PointCloud2::ConstPtr &message) {
+    if (!background_cloud_ || !has_lidar_origin_) {
       return;
-    if (!et3::fresh(msg->header, frame_, previous_))
+    }
+    const auto &header = message->header;
+    if (!et3::acceptHeader(header, map_frame_, previous_cloud_stamp_)) {
       return;
+    }
+
     try {
-      auto input = et3::decode(*msg);
-      et3::Cloud::Ptr foreground(new et3::Cloud);
-      std::vector<int> index(1);
-      std::vector<float> distance2(1);
-      for (const auto &pt : *input) {
-        // 点已在 map 下，雷达到点的距离必须减去雷达在 map 下的位置，不能直接
-        // norm(p_map)。
-        const double range = (pt.getVector3fMap() - origin_).norm();
-        if (range < min_range_)
-          continue;
-        // PCL nearestKSearch 返回平方距离；阈值（米）也需平方后比较。
-        if (tree_.nearestKSearch(pt, 1, index, distance2) == 0 ||
-            distance2[0] > background_distance_ * background_distance_)
-          foreground->push_back(pt);
+      const auto input_cloud = et3::decodePointCloud(*message);
+      const auto foreground_cloud = extractForeground(*input_cloud);
+      et3_radar_msgs::CloudWindow single_frame_window;
+      single_frame_window.cloud =
+          et3::encodePointCloud(*foreground_cloud, header);
+      single_frame_window.window_start = header.stamp;
+      single_frame_window.frame_count = 1;
+      high_window_publisher_.publish(single_frame_window);
+      high_cloud_publisher_.publish(single_frame_window.cloud);
+
+      collectFarFrame(*foreground_cloud, header.stamp);
+      const bool first_low_publication = next_low_publish_stamp_.isZero();
+      const double seconds_past_schedule =
+          first_low_publication
+              ? 0.0
+              : (header.stamp - next_low_publish_stamp_).toSec();
+      if (!first_low_publication &&
+          seconds_past_schedule < -kTimestampToleranceSeconds) {
+        return;
       }
-      foreground = et3::voxel(foreground, leaf_);
-      et3_radar_msgs::CloudWindow high;
-      high.cloud = et3::encode(*foreground, msg->header);
-      high.window_start = msg->header.stamp;
-      high.frame_count = 1;
-      high_pub_.publish(high);
-      high_view_.publish(high.cloud);
-      et3::Cloud::Ptr far(new et3::Cloud);
-      for (const auto &pt : *foreground)
-        if ((pt.getVector3fMap() - origin_).norm() > far_distance_)
-          far->push_back(pt);
-      frames_.push_back({msg->header.stamp, far});
-      // 滑动窗口保留 (当前时间-window,
-      // 当前时间]；发布后不清空，空帧也推进窗口。
-      // 仅累积已经去背景的远处点，不能把近处点或历史背景重复并入低频路。
-      while (!frames_.empty() &&
-             (msg->header.stamp - frames_.front().stamp).toSec() >=
-                 window_ - 1e-8)
-        frames_.pop_front();
-      while (static_cast<int>(frames_.size()) > max_frames_) {
-        frames_.pop_front();
-        ROS_WARN_THROTTLE(
-            2,
-            "Accumulation frame cap reached; shorten window or increase cap");
+
+      publishAccumulatedCloud(header);
+      if (first_low_publication) {
+        const double period_seconds = 1.0 / accumulated_frequency_hz_;
+        next_low_publish_stamp_ = header.stamp + ros::Duration(period_seconds);
+      } else {
+        // 以原计划时间为基准推进周期。10Hz 输入、3Hz 输出时，间隔约为
+        // 0.4 / 0.3 / 0.3 秒交替，避免每次从当前帧重计导致降至 2.5Hz。
+        const double elapsed_periods =
+            std::max(0.0, seconds_past_schedule) * accumulated_frequency_hz_;
+        const double periods_to_advance =
+            std::floor(elapsed_periods + kTimestampToleranceSeconds) + 1;
+        next_low_publish_stamp_ +=
+            ros::Duration(periods_to_advance / accumulated_frequency_hz_);
       }
-      if (next_low_.isZero() ||
-          (msg->header.stamp - next_low_).toSec() >= -1e-8) {
-        et3::Cloud::Ptr combined(new et3::Cloud);
-        et3_radar_msgs::CloudWindow low;
-        // 保留每个点真正来自哪一帧；重叠窗口重发旧点不能给轨迹增加确认次数。
-        // 累积体素保留最新样本，而非把不同时刻的点平均成一个没有采集时间的点。
-        if (low_leaf_ > 0) {
-          using Key = std::tuple<int, int, int>;
-          std::map<Key, std::pair<pcl::PointXYZ, ros::Time>> cells;
-          for (const auto &f : frames_)
-            for (const auto &p : *f.cloud)
-              cells[{static_cast<int>(std::floor(p.x / low_leaf_)),
-                     static_cast<int>(std::floor(p.y / low_leaf_)),
-                     static_cast<int>(std::floor(p.z / low_leaf_))}] = {
-                  p, f.stamp};
-          for (const auto &c : cells) {
-            combined->push_back(c.second.first);
-            low.point_stamps.push_back(c.second.second);
-          }
-        } else {
-          for (const auto &f : frames_)
-            for (const auto &p : *f.cloud) {
-              combined->push_back(p);
-              low.point_stamps.push_back(f.stamp);
-            }
-        }
-        low.cloud = et3::encode(*combined, msg->header);
-        low.window_start =
-            frames_.empty() ? msg->header.stamp : frames_.front().stamp;
-        low.frame_count = frames_.size();
-        low_pub_.publish(low);
-        low_view_.publish(low.cloud);
-        // 保留周期相位：10Hz 输入配置 3Hz 时应按 0.4/0.3/0.3s
-        // 交替，不能每次重置变成 2.5Hz。
-        if (next_low_.isZero())
-          next_low_ = msg->header.stamp + ros::Duration(1.0 / hz_);
-        else {
-          const double periods =
-              std::floor(
-                  std::max(0.0, (msg->header.stamp - next_low_).toSec()) * hz_ +
-                  1e-8) +
-              1;
-          next_low_ += ros::Duration(periods / hz_);
-        }
-      }
-    } catch (const std::exception &e) {
-      ROS_ERROR_THROTTLE(2, "Foreground: %s", e.what());
+    } catch (const std::exception &error) {
+      ROS_ERROR_THROTTLE(2, "Foreground: %s", error.what());
     }
   }
 
 public:
   Foreground() {
-    frame_ = et3::str(nh_, "map_frame", "map");
-    min_range_ = et3::number(nh_, "min_range", 0.1, 0, true);
-    background_distance_ = et3::number(p_, "background_distance", 0.18);
-    far_distance_ = et3::number(p_, "far_distance_threshold", 8.0);
-    et3::require(far_distance_ > min_range_,
+    map_frame_ = et3::readStringParameter(node_handle_, "map_frame", "map");
+    min_range_ =
+        et3::readNumberParameter(node_handle_, "min_range", 0.1, 0, true);
+    background_distance_ =
+        et3::readNumberParameter(private_handle_, "background_distance", 0.18);
+    far_distance_threshold_ = et3::readNumberParameter(
+        private_handle_, "far_distance_threshold", 8.0);
+    et3::require(far_distance_threshold_ > min_range_,
                  "far threshold must exceed min_range");
-    window_ = et3::number(p_, "accumulation_window_sec", 0.6);
-    hz_ = et3::number(p_, "accumulated_hz", 2.0);
-    et3::require(hz_ >= 1 && hz_ <= 5, "accumulated_hz must be in [1,5]");
-    leaf_ = et3::number(p_, "voxel_size", 0.03, 0, true);
-    low_leaf_ = et3::number(p_, "accumulated_voxel_size", 0.03, 0, true);
-    max_frames_ = et3::integer(p_, "max_accumulated_frames", 100);
-    high_pub_ =
-        nh_.advertise<et3_radar_msgs::CloudWindow>("foreground/high", 3);
-    low_pub_ = nh_.advertise<et3_radar_msgs::CloudWindow>("foreground/low", 3);
-    high_view_ =
-        nh_.advertise<sensor_msgs::PointCloud2>("foreground/high_cloud", 2);
-    low_view_ =
-        nh_.advertise<sensor_msgs::PointCloud2>("foreground/low_cloud", 2);
-    tf_sub_ = nh_.subscribe("extrinsics", 1, &Foreground::transform, this);
-    background_sub_ =
-        nh_.subscribe("background", 1, &Foreground::background, this);
-    cloud_sub_ = nh_.subscribe("cloud_map", 3, &Foreground::cloud, this);
+    accumulation_window_seconds_ = et3::readNumberParameter(
+        private_handle_, "accumulation_window_sec", 0.6);
+    accumulated_frequency_hz_ =
+        et3::readNumberParameter(private_handle_, "accumulated_hz", 2.0);
+    et3::require(accumulated_frequency_hz_ >= 1 &&
+                     accumulated_frequency_hz_ <= 5,
+                 "accumulated_hz must be in [1,5]");
+    single_frame_voxel_size_ =
+        et3::readNumberParameter(private_handle_, "voxel_size", 0.03, 0, true);
+    accumulated_voxel_size_ = et3::readNumberParameter(
+        private_handle_, "accumulated_voxel_size", 0.03, 0, true);
+    max_accumulated_frames_ = et3::readIntegerParameter(
+        private_handle_, "max_accumulated_frames", 100);
+
+    high_window_publisher_ =
+        node_handle_.advertise<et3_radar_msgs::CloudWindow>("foreground/high",
+                                                            3);
+    low_window_publisher_ = node_handle_.advertise<et3_radar_msgs::CloudWindow>(
+        "foreground/low", 3);
+    high_cloud_publisher_ = node_handle_.advertise<sensor_msgs::PointCloud2>(
+        "foreground/high_cloud", 2);
+    low_cloud_publisher_ = node_handle_.advertise<sensor_msgs::PointCloud2>(
+        "foreground/low_cloud", 2);
+
+    extrinsics_subscriber_ = node_handle_.subscribe(
+        "extrinsics", 1, &Foreground::receiveExtrinsics, this);
+    background_subscriber_ = node_handle_.subscribe(
+        "background", 1, &Foreground::receiveBackground, this);
+    cloud_subscriber_ =
+        node_handle_.subscribe("cloud_map", 3, &Foreground::receiveCloud, this);
   }
 };
+
 int main(int argc, char **argv) {
   ros::init(argc, argv, "foreground_Kdtree");
   try {
     Foreground node;
     ros::spin();
-  } catch (const std::exception &e) {
-    ROS_FATAL("%s", e.what());
+  } catch (const std::exception &error) {
+    ROS_FATAL("%s", error.what());
     return 1;
   }
   return 0;

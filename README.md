@@ -120,3 +120,44 @@ RViz 配置文件位于 `src/lidar/localization/rviz/radar.rviz`，默认配色�
 
 * Noetic 容器下的 Release 编译、安装及全套集成测试均已通过；在 10Hz 输入下，3Hz 低频输出稳定保持 `0.4s / 0.3s / 0.3s` 的触发节奏；RViz 实测可正常渲染背景点云、双频前景与检测框、滤波轨迹及速度箭头。
 * **边界说明**：上述测试基于合成点云验证算法逻辑与消息链路正确性，尚未启动真实 ET3 雷达驱动进行实机满载点数下的 10Hz 性能压测，也未在真实比赛场地验证外参与识别准确率。正式上车前，请务必使用实机点云重新标定外参，并微调背景过滤距离、聚类尺寸门限及滤波器噪声参数。
+## VS Code 与 C++ 智能感知
+
+在主机执行以下命令，直接打开本工程的 Dev Container 窗口：
+
+```bash
+/home/mindu/ET3_CA016/open-vscode.sh
+```
+
+窗口左下角应显示 **开发容器: ET3 CA016 · ROS Noetic**，工作目录是容器内的 `/work/et3_ws`，对应主机 `/home/mindu/ET3_CA016`。也可先在 VS Code 打开主机目录，再运行命令 **Dev Containers: Reopen in Container**。使用容器窗口编辑 C++，智能感知才能找到容器内的 ROS、PCL、Eigen 和生成的消息头文件。
+
+开发容器使用与运行容器相同的 `radar-et3:noetic` 基础镜像，单独增加非 root 的 `vscode` 用户。第一次创建会自动构建工程并生成 `build/compile_commands.json`、`devel/include/et3_radar_msgs/`，同时安装微软 C/C++ 扩展。关闭编辑器只停止开发容器，不停止真实雷达驱动或运行容器。
+
+- **Ctrl+Shift+B**：增量编译并刷新智能感知，新增消息或修改 CMake 后使用。
+- **终端 → 新建终端**：自动加载 Noetic、原驱动和当前工程的 ROS 环境。
+- 配置采用实际编译命令，工作区关闭 clangd 以避免与微软 C/C++ 的重复诊断。智能感知内存上限设为 1536MB，最多缓存两个解析进程。
+- 已关闭 CMake Tools 的打开即配置功能，避免宿主机 CMake 把容器编译缓存改写为 `/home/mindu/...`。如果已有这类冲突，初始化脚本会先把旧 `build` 备份到 `.logs/build-before-container-*`，然后重新生成，不删除源码。
+- `build`、`devel`、`install` 和 `.logs` 不参与文件监视及普通搜索，减少生成文件的索引负担。
+
+2026-11-21：已在 VS Code 远程容器窗口打开 `cluster.cpp`，容器内全量编译通过，微软 C/C++ 扩展和语义解析进程已启动。首次索引 PCL/Eigen 可能需要等待片刻。
+
+
+## 真实雷达一键启动
+
+在主机桌面终端运行：
+
+```bash
+/home/mindu/ET3_CA016/start.sh
+```
+
+脚本先检查雷达专用网卡 IPv4 与直连路由；重新插线导致地址丢失或 VPN 接管路由时，调用原工程网络脚本恢复（可能需要在终端输入 sudo 密码）。随后依次完成容器内增量编译、检查或启动原 ET3 驱动、验证真实非零点云、启动四个处理节点与 RViz，并等待背景采集和双频输出就绪。重复运行会重启本工程处理链路并重新采集背景；不会另外创建重复的同名节点。采集期间保持雷达固定、目标区域尽量空置。
+
+```bash
+/home/mindu/ET3_CA016/start.sh status                # 检查真实点云及处理输出
+/home/mindu/ET3_CA016/start.sh restart --no-build    # 不编译，重采背景并启动
+/home/mindu/ET3_CA016/start.sh --headless            # 不打开 RViz
+/home/mindu/ET3_CA016/start.sh stop                  # 只停止本工程处理链路，保留驱动
+```
+
+启动日志位于 `.logs/live/launch.log`，编译日志位于 `.logs/live/build.log`。驱动 healthy 但在当前 Master 丢失注册时，脚本会重启驱动恢复连接；收不到真实点云则报错退出，不宣告成功。检查过程包含外层超时，防止 ROS Master 不可用时无限等待。
+
+外参和筛选门限继续使用 `src/lidar/localization/config/radar.yaml`，脚本不会猜测或覆盖安装外参。链路就绪且没有轨迹，只代表没有已确认的候选目标，不等于启动失败。

@@ -1,3 +1,43 @@
 {
-    "cmake.sourceDirectory": "/home/mindu/ET3_CA016/src"
+  "cmake.sourceDirectory": "${workspaceFolder}/src",
+  "C_Cpp.intelliSenseMemoryLimit": 1536,
+  "cmake.configureOnOpen": false,
+  "C_Cpp.default.compileCommands": [
+    "${workspaceFolder}/build/compile_commands.json"
+  ],
+  "C_Cpp.default.compilerPath": "/usr/bin/g++",
+  "C_Cpp.default.configurationProvider": "",
+  "C_Cpp.default.cppStandard": "c++14",
+  "C_Cpp.default.intelliSenseMode": "linux-gcc-x64",
+  "C_Cpp.intelliSenseEngine": "default",
+  "C_Cpp.intelliSense.maxCachedProcesses": 2,
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/src/lidar/radar_common/include",
+    "${workspaceFolder}/devel/include",
+    "/opt/ros/noetic/include",
+    "/usr/include/pcl-1.10",
+    "/usr/include/eigen3"
+  ],
+  "clangd.enable": false,
+  "terminal.integrated.profiles.linux": {
+    "ET3 ROS Noetic": {
+      "path": "/bin/bash",
+      "args": [
+        "/work/et3_ws/scripts/ros-shell.sh"
+      ]
+    }
+  },
+  "terminal.integrated.defaultProfile.linux": "ET3 ROS Noetic",
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/devel/**": true,
+    "**/install/**": true,
+    "**/.logs/**": true
+  },
+  "search.exclude": {
+    "**/build": true,
+    "**/devel": true,
+    "**/install": true,
+    "**/.logs": true
+  }
 }

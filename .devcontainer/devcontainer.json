@@ -1,0 +1,19 @@
+{
+  "name": "ET3 CA016 · ROS Noetic",
+  "dockerComposeFile": "compose.yaml",
+  "service": "editor",
+  "workspaceFolder": "/work/et3_ws",
+  "remoteUser": "vscode",
+  "updateRemoteUserUID": true,
+  "shutdownAction": "stopCompose",
+  "overrideCommand": false,
+  "postCreateCommand": "bash /work/et3_ws/scripts/configure-intellisense.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cpptools"],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "ET3 ROS Noetic"
+      }
+    }
+  }
+}
