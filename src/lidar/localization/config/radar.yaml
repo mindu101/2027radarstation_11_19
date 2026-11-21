@@ -30,7 +30,7 @@ cluster:
   low_tolerance: 0.35          # 远距离累积路允许更稀疏的点间距
   high_min_points: 6           # 单帧目标的最少点数
   low_min_points: 6            # 累积目标的最少点数；可独立调节
-  max_points: 100000           # 单个聚类最大点数，抑制超大背景残留
+  max_points: 10000           # 单个聚类最大点数，抑制超大背景残留
   enable_size_filter: true
   min_size: [0.10, 0.08, 0.08]  # map 对齐框的 [水平长边,水平短边,高度] 下限
   max_size: [2.0, 1.5, 1.8]     # 尺寸上限，实验室起始值，需要用机器人点云调整
