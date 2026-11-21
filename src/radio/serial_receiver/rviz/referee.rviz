@@ -1,0 +1,21 @@
+# 来源：本工程按裁判场地坐标显示无线电位置，采用 RViz 俯视视图。
+Visualization Manager:
+  Global Options:
+    Fixed Frame: referee_field
+  Displays:
+    - Class: rviz/Grid
+      Name: Field metres
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 32
+      Offset: {X: 14, Y: 7.5, Z: 0}
+    - Class: rviz/MarkerArray
+      Name: Referee minimap
+      Enabled: true
+      Marker Topic: /radar/referee_map/markers
+  Views:
+    Current:
+      Class: rviz/TopDownOrtho
+      Scale: 28
+      X: 14
+      Y: 7.5

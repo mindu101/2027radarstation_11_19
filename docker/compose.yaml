@@ -1,3 +1,4 @@
+# 来源：继承 radar_docker 的 Noetic 镜像，相机服务单独映射海康 SDK 和 USB 总线。
 # 复用 /home/mindu/radar 的 Noetic 开发服务和镜像；新增挂载，不改动其源工程。
 name: et3-ca016
 services:
@@ -18,3 +19,25 @@ services:
       - /home/mindu/ET3_CA016:/work/et3_ws
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
     command: [sleep, infinity]
+  camera:
+    extends:
+      service: et3
+    profiles: ["camera"]
+    device_cgroup_rules:
+      - "c 189:* rmw"
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /opt/MVS:/opt/MVS:ro
+    environment:
+      ET3_CAMERA_CONFIG: ${ET3_CAMERA_CONFIG:-/work/et3_ws/src/camera/calibration/config/laboratory.yaml}
+      MVCAM_COMMON_RUNENV: /opt/MVS/lib
+    command:
+      - bash
+      - -ec
+      - |
+        source /opt/ros/noetic/setup.bash
+        source /work/et3_ws/devel/setup.bash
+        export PYTHONPATH="/opt/MVS/Samples/64/Python/MvImport:$${PYTHONPATH:-}"
+        export LD_LIBRARY_PATH="/opt/MVS/lib/64:$${LD_LIBRARY_PATH:-}"
+        master_uri=$${ROS_MASTER_URI%/}
+        exec roslaunch --port="$${master_uri##*:}" et3_hikrobot camera.launch config:="$${ET3_CAMERA_CONFIG:-/work/et3_ws/src/camera/calibration/config/laboratory.yaml}"

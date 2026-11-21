@@ -1,0 +1,3 @@
+# 来源：radar_station/models。模型文件较大且 .engine 与 TensorRT 版本绑定，按需本地拷贝。
+*.onnx
+*.engine

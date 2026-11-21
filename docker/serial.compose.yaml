@@ -1,0 +1,8 @@
+# 来源：本工程将两条实体串口分别映射到 Noetic 容器，设备路径由宿主机指定。
+services:
+  et3:
+    devices:
+      - "${ET3_RADIO_TTY:?设置无线电接收设备}:/dev/ttyUSB0:r"
+      - "${ET3_REFEREE_TTY:?设置裁判系统上报设备}:/dev/ttyUSB1:w"
+    group_add:
+      - "${ET3_DIALOUT_GID:-20}"

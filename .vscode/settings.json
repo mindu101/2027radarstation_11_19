@@ -1,3 +1,4 @@
+// 来源：依据本工程 catkin 编译数据库配置 VS Code。
 {
   "cmake.sourceDirectory": "${workspaceFolder}/src",
   "C_Cpp.intelliSenseMemoryLimit": 1536,

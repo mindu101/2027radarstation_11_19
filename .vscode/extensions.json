@@ -1,3 +1,4 @@
+// 来源：按本工程的 Dev Containers 和 C++ 开发环境选择扩展。
 {
   "recommendations": [
     "ms-vscode-remote.remote-containers",

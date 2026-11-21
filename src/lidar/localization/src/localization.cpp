@@ -1,3 +1,4 @@
+// 来源：参考 radar_learning 的最远点背景采集，适配 Noetic 地图坐标与静态 TF。
 #include <Eigen/Geometry>
 #include <et3_radar/common.hpp>
 #include <geometry_msgs/TransformStamped.h>

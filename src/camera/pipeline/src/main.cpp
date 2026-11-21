@@ -1,0 +1,314 @@
+// 来源：radar_station/src/main.cpp。保留海康相机（Aravis）采集、YOLO+ByteTrack 推理和
+// PnP 反投影主流程，去掉视频文件/通用相机/串口/裁判上报/录像分支；检测结果改为写入本机
+// JSON 快照，供容器内的 ROS 桥节点读取。
+#include <csignal>
+#include <chrono>
+#include <cstdio>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <opencv2/calib3d.hpp>
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "aravis/aravis.h"
+#include "common.hpp"
+#include "dashboard.hpp"
+#include "inferer.hpp"
+
+// 来源：radar_station/src/main.cpp 的全局定义；inferer 的静态成员只在原 main.cpp 中定义，
+// 本工程没有单独的全局变量文件，因此在这里一并给出定义。
+std::size_t rm::inferer::threads = 4;
+std::chrono::milliseconds rm::inferer::timeout = std::chrono::milliseconds(0);
+
+namespace {
+
+volatile std::sig_atomic_t running = 1;
+
+void handle_exit(int) { running = 0; }
+
+template <typename T>
+T read_optional(const cv::FileNode& storage, const std::string& key, const T& fallback) {
+    if (storage.empty()) return fallback;
+    const cv::FileNode node = storage[key];
+    if (node.empty()) return fallback;
+    T value{};
+    node >> value;
+    return value;
+}
+
+// 外参文件与本工程的标定工具共用同一约定：p_camera = R * p_map + t。
+// rvec/tvec 表示 map 到相机的变换，单位与标定参考点一致（米）。
+struct MapToCameraPose {
+    cv::Mat rotation;
+    cv::Mat translation;
+    cv::Mat backproject_inverse_matrix;  // R^-1 * K^-1
+    cv::Mat backproject_offset;          // R^-1 * t
+    bool valid = false;
+};
+
+// camera_matrix 必须是当前实际使用的内参：使用去畸变图时传 getOptimalNewCameraMatrix 的结果，
+// 否则反投影会与像素坐标不在同一相机模型下。
+MapToCameraPose load_pose(const cv::FileStorage& profile, const cv::Mat& camera_matrix) {
+    MapToCameraPose pose;
+    cv::Mat rotation_vector;
+    profile["world_rvec"] >> rotation_vector;
+    profile["world_tvec"] >> pose.translation;
+    if (rotation_vector.empty() || pose.translation.empty()) return pose;
+    cv::Mat rotation;
+    cv::Rodrigues(rotation_vector, rotation);
+    if (camera_matrix.empty()) return pose;
+    cv::Mat rotation_inverse;
+    cv::invert(rotation, rotation_inverse);
+    cv::Mat camera_matrix_inverse;
+    cv::invert(camera_matrix, camera_matrix_inverse);
+    pose.rotation = rotation;
+    pose.backproject_inverse_matrix = rotation_inverse * camera_matrix_inverse;
+    pose.backproject_offset = rotation_inverse * pose.translation;
+    pose.valid = true;
+    return pose;
+}
+
+// 来源：radar_station/src/main.cpp output()。用检测框底边中点反投影到地面高度，
+// 再把结果写入 DashboardPublisher；位置始终为相机实测值，不做跨帧预测。
+void write_result(const cv::Mat& image,
+                  const std::pair<const std::vector<STrack>,
+                                  const std::map<int, std::pair<uint8_t, float>>>& result,
+                  const MapToCameraPose& pose,
+                  double projection_height_m,
+                  DashboardPublisher& dashboard,
+                  unsigned int latency_ms) {
+    std::vector<DashboardTarget> targets;
+    targets.reserve(result.first.size());
+    for (const auto& track : result.first) {
+        const cv::Point2f bottom_left(track.tlbr[0], track.tlbr[3]);
+        const cv::Point2f bottom_right(track.tlbr[2], track.tlbr[3]);
+        cv::Point2f pixel = (bottom_left + bottom_right) / 2.0f;
+        DashboardTarget target;
+        target.track_id = track.track_id;
+        target.confidence = track.score;
+        target.box = cv::Rect2f(track.tlwh[0], track.tlwh[1], track.tlwh[2], track.tlwh[3]);
+        target.pixel = pixel;
+        target.has_field_position = false;
+        const auto armor = result.second.find(track.track_id);
+        target.class_id = armor == result.second.end() ? -1 : static_cast<int>(armor->second.first);
+        target.class_confidence = armor == result.second.end() ? 0.0f : armor->second.second;
+        if (pose.valid) {
+            // backProjectPoint 的语义：给定像素和该像素对应的地图高度，求 map 平面点。
+            const cv::Point2f ground = backProjectPoint(
+                cv::Point3d(pixel.x, pixel.y, projection_height_m),
+                pose.backproject_inverse_matrix, pose.backproject_offset);
+            if (std::isfinite(ground.x) && std::isfinite(ground.y)) {
+                target.map_position = ground;
+                target.has_field_position = true;
+            }
+        }
+        targets.push_back(target);
+    }
+    dashboard.publish(image, targets, latency_ms, pose.valid);
+}
+
+void apply_camera_settings(camera::camera& cam, const cv::FileNode& settings) {
+    const std::string pixel_format = read_optional<std::string>(settings, "pixel_format", "");
+    if (!pixel_format.empty()) cam.set("PixelFormat", pixel_format.c_str());
+    cam.set("TriggerMode", static_cast<uint64_t>(0));
+    const double frame_rate = read_optional<double>(settings, "frame_rate_hz", 0.0);
+    if (frame_rate != 0.0) {
+        cam.set("AcquisitionFrameRateEnable", frame_rate > 0.0);
+        if (frame_rate > 0.0) cam.set("AcquisitionFrameRate", frame_rate);
+    }
+    const double exposure = read_optional<double>(settings, "exposure_microseconds", 0.0);
+    if (exposure != 0.0) {
+        cam.set("ExposureAuto", static_cast<uint64_t>(exposure < 0.0 ? 2 : 0));
+        if (exposure > 0.0) cam.set("ExposureTime", exposure);
+    }
+    const double gain = read_optional<double>(settings, "gain_db", 0.0);
+    if (gain != 0.0) {
+        cam.set("GainAuto", static_cast<uint64_t>(gain < 0.0 ? 2 : 0));
+        if (gain > 0.0) {
+            cam.set("Gain", gain);
+            cam.set("GainRaw", gain);
+        }
+    }
+}
+
+std::pair<int, int> camera_dimensions(camera::camera& cam) {
+    return {static_cast<int>(std::get<int64_t>(cam.get(camera::INT, "Width"))),
+            static_cast<int>(std::get<int64_t>(cam.get(camera::INT, "Height")))};
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string config_path = argc > 1 ? argv[1] : "config/camera_pipeline.yaml";
+    cv::FileStorage config(config_path, cv::FileStorage::READ);
+    if (!config.isOpened()) {
+        std::cerr << "无法打开相机流程配置: " << config_path << std::endl;
+        return 1;
+    }
+    const cv::FileNode camera_settings = config["camera"];
+    const cv::FileNode model_settings = config["models"];
+    const cv::FileNode output_settings = config["output"];
+    const cv::FileNode calibration_settings = config["calibration"];
+
+    std::string profile_path;
+    calibration_settings["profile"] >> profile_path;
+    cv::FileStorage profile;
+    if (!profile_path.empty()) profile.open(profile_path, cv::FileStorage::READ);
+    if (!profile.isOpened()) {
+        std::cerr << "警告：无法读取标定文件 " << profile_path << "，仅输出检测框." << std::endl;
+    }
+
+    cv::Mat camera_matrix;
+    cv::Mat distortion_coefficients;
+    profile["camera_matrix"] >> camera_matrix;
+    if (!profile["distortion_coefficients"].empty())
+        profile["distortion_coefficients"] >> distortion_coefficients;
+    else
+        profile["dist_coeffs"] >> distortion_coefficients;
+    MapToCameraPose pose = profile.isOpened() ? load_pose(profile, camera_matrix) : MapToCameraPose{};
+    if (!pose.valid) std::cerr << "警告：缺少 map 到相机的有效外参，融合位置不可用." << std::endl;
+
+    const std::string model_directory = read_optional<std::string>(model_settings, "directory", "");
+    const std::string car_file = read_optional<std::string>(model_settings, "car", "car.onnx");
+    const std::string armor_file = read_optional<std::string>(model_settings, "armor", "armor.onnx");
+    const bool use_car = read_optional<int>(model_settings, "use_car", 1) != 0;
+    const bool use_armor = read_optional<int>(model_settings, "use_armor", 1) != 0;
+    const bool use_engine = read_optional<int>(model_settings, "use_engine", 1) != 0;
+    const int armor_batch = read_optional<int>(model_settings, "armor_batch", -6);
+    const int tensor_width = read_optional<int>(model_settings, "tensor_width", 640);
+    const int tensor_height = read_optional<int>(model_settings, "tensor_height", 640);
+    const int threads = read_optional<int>(model_settings, "threads", 4);
+    const int builder_flags = read_optional<int>(model_settings, "builder_flags", 1033);
+
+    auto model_path = [&](const std::string& name) {
+        return model_directory.empty() ? name : (model_directory + "/" + name);
+    };
+    std::string car_engine = model_path(car_file);
+    std::string armor_engine = model_path(armor_file);
+    if (use_engine) {
+        car_engine = model_path(read_optional<std::string>(model_settings, "car_engine", "car.engine"));
+        armor_engine = model_path(read_optional<std::string>(model_settings, "armor_engine", "armor.engine"));
+        struct model_config conversion{static_cast<uint32_t>(builder_flags), model_path(car_file), model_path(armor_file),
+                                       ".engine", tensor_width, tensor_height, armor_batch};
+        std::bitset<8> mode;
+        mode[MODE_USE_CAR] = use_car;
+        mode[MODE_USE_ARMOR] = use_armor && use_car;
+        std::string built_car;
+        std::string built_armor;
+        if (conversion.save_ext != nullptr) {
+            const int status = rm::convert_to_trt(conversion, threads > 0 ? threads : 4, mode,
+                                                 built_car, built_armor);
+            if (!built_car.empty()) car_engine = built_car;
+            if (!built_armor.empty()) armor_engine = built_armor;
+            if (status >= 0) return status;
+        }
+    }
+
+    std::string output_directory;
+    output_settings["directory"] >> output_directory;
+    if (output_directory.empty()) output_directory = "../.logs/camera";
+    const float field_width = read_optional<float>(output_settings, "field_width_m", 28.0f);
+    const float field_height = read_optional<float>(output_settings, "field_height_m", 15.0f);
+    const double projection_height = read_optional<double>(output_settings, "projection_height_m", 0.0);
+    const unsigned int wait_timeout_ms = read_optional<int>(camera_settings, "wait_timeout_ms", 2);
+
+    // 只保留海康相机（Aravis）入口；serial_number 为空时按索引打开。
+    std::string serial_number;
+    camera_settings["serial_number"] >> serial_number;
+    const int camera_index = read_optional<int>(camera_settings, "index", 0);
+    camera::aravis camera_handle;
+    while (!camera_handle.isopened()) {
+        if (serial_number.empty())
+            camera_handle.open(static_cast<size_t>(camera_index));
+        else
+            camera_handle.open(serial_number.c_str());
+        if (!camera_handle.isopened()) {
+            std::cerr << "无法打开海康相机 [" << (camera::aravis::last_error ? camera::aravis::last_error->code : 0)
+                      << "]，1 秒后重试." << std::endl;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
+    apply_camera_settings(camera_handle, camera_settings);
+    std::cerr << "相机句柄: " << camera_handle.get_handle() << std::endl;
+    const auto [width, height] = camera_dimensions(camera_handle);
+    if (width <= 0 || height <= 0) {
+        std::cerr << "无法读取相机分辨率." << std::endl;
+        return 2;
+    }
+
+    cv::Mat undistort_map_x;
+    cv::Mat undistort_map_y;
+    if (!camera_matrix.empty() && !distortion_coefficients.empty()) {
+        const cv::Size image_size(width, height);
+        const cv::Mat new_camera_matrix = cv::getOptimalNewCameraMatrix(
+            camera_matrix, distortion_coefficients, image_size, 1);
+        cv::initUndistortRectifyMap(camera_matrix, distortion_coefficients, cv::Mat(),
+                                    new_camera_matrix, image_size, CV_32FC2,
+                                    undistort_map_x, undistort_map_y);
+        camera_matrix = new_camera_matrix;
+        if (profile.isOpened()) pose = load_pose(profile, camera_matrix);
+    }
+
+    DashboardPublisher dashboard(output_directory, "camera", field_width, field_height);
+    rm::inferer::threads = threads > 0 ? static_cast<size_t>(threads)
+                                       : std::thread::hardware_concurrency();
+    rm::inferer::timeout = std::chrono::milliseconds(wait_timeout_ms);
+    const std::tuple<int, int, float> image_arg(width, height,
+                                                 read_optional<double>(camera_settings, "frame_rate_hz", 30.0));
+    rm::inferer inferer(use_car ? car_engine.c_str() : nullptr, true, image_arg,
+                        use_armor ? armor_engine.c_str() : nullptr, true);
+
+    if (signal(SIGINT, handle_exit) == SIG_ERR || signal(SIGTERM, handle_exit) == SIG_ERR) {
+        std::cerr << "信号注册失败." << std::endl;
+        return 2;
+    }
+    // aravis::start() 返回 0 表示成功、非 0 表示失败，与参考工程 start_camera 的语义一致。
+    if (camera_handle.start() != 0) {
+        std::cerr << "相机启动失败 [" << (camera::aravis::last_error ? camera::aravis::last_error->code : 0)
+                  << "]" << std::endl;
+        return 2;
+    }
+
+    std::pair<std::vector<STrack>, std::map<int, std::pair<uint8_t, float>>> result;
+    auto last_result = std::chrono::steady_clock::now();
+    auto previous_frame = std::chrono::steady_clock::now();
+    std::string bayer_conversion;
+    camera_settings["bayer_conversion"] >> bayer_conversion;
+    const int bayer_code = bayer_conversion == "BayerRG" ? cv::COLOR_BayerRG2BGR
+                           : bayer_conversion == "BayerGR" ? cv::COLOR_BayerGR2BGR
+                           : bayer_conversion == "BayerGB" ? cv::COLOR_BayerGB2BGR
+                                                            : cv::COLOR_BayerBG2BGR;
+    while (running) {
+        const auto [raw, timestamp] = grabMatTime(camera_handle, wait_timeout_ms);
+        if (raw.empty()) {
+            std::cerr << "相机取帧超时." << std::endl;
+            continue;
+        }
+        cv::Mat image;
+        cv::cvtColor(raw, image, bayer_code);
+        if (!undistort_map_x.empty()) {
+            cv::Mat undistorted;
+            cv::remap(image, undistorted, undistort_map_x, undistort_map_y, cv::INTER_LINEAR);
+            image = std::move(undistorted);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const auto frame_delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous_frame);
+        previous_frame = now;
+        const trtyolo::DetectRes inferred = inferer.infer(image);
+        if (inferred.num > 0) {
+            result = inferer.track(inferred, frame_delta);
+            last_result = now;
+        }
+        const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
+        write_result(image, result, pose, projection_height, dashboard,
+                     static_cast<unsigned int>(latency.count()));
+        std::cerr << "Cycle: " << frame_delta.count() << "ms" << std::endl;
+    }
+    camera_handle.stop();
+    std::cout << "相机流程已停止." << std::endl;
+    return 0;
+}

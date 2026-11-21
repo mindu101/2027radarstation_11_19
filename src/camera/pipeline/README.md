@@ -1,0 +1,83 @@
+<!-- 来源：radar_station/README.md 的相机流程说明与本工程的宿主/容器拆分方案。 -->
+# 宿主相机检测流程（et3_camera_pipeline）
+
+本目录把 `radar_station` 的海康相机检测主流程搬进仓库，只保留 **Aravis/GenICam 海康相机**
+分支，去掉了视频文件、通用 `cv::VideoCapture`、串口、裁判上报和录像。流程在宿主机运行，
+因为本工程的 `radar-et3:noetic` 容器没有 OpenCV/CUDA/TensorRT；检测结果通过
+`.logs/camera/state.json` 交给容器内的 `et3_camera_bridge`。
+
+## 文件来源
+
+| 本仓库文件 | 参考文件 | 修改 |
+| --- | --- | --- |
+| `include/camera.hpp` | `radar_station/camera/camera.h` | 改扩展名，内容保留 |
+| `include/aravis/aravis.h`、`src/aravis.cpp` | `radar_station/camera/aravis/*` | 只改 include 路径 |
+| `include/common.hpp` | `radar_station/src/common.h` | 只改 include 路径 |
+| `include/inferer.hpp`、`src/inferer.cpp` | `radar_station/src/inferer.h/.cpp` | 只改 include 路径 |
+| `include/dashboard.hpp`、`src/dashboard.cpp` | `radar_station/src/dashboard.h/.cpp` | JSON 字段改为 `class_id`、map 坐标、标定有效性 |
+| `src/main.cpp` | `radar_station/src/main.cpp` | 去掉录像/视频文件/串口/裁判分支，配置改为 `config/camera_pipeline.yaml` |
+| `third_party/bytetrack/` | `radar_station/bytetrack/` | 原样移植，仅加来源注释 |
+| `third_party/trt/` | `radar_station/trt/` | 原样移植，仅加来源注释 |
+| `models/` | `radar_station/models/` | 本地拷贝，`.onnx`/`.engine` 不纳入 git |
+
+## 构建与运行
+
+```bash
+# 构建（宿主，自动搜索 OpenCV / Aravis / CUDA / TensorRT）
+./scripts/camera-pipeline.sh build
+
+# 启动/停止/状态
+./scripts/camera-pipeline.sh start
+./scripts/camera-pipeline.sh status
+./scripts/camera-pipeline.sh stop
+```
+
+`start.sh` 会在雷达链路就绪后自动调用 `camera-pipeline.sh start`；`--no-camera` 可跳过。
+TensorRT 头文件/库位置特殊时，可用环境变量覆盖：
+
+```bash
+export ET3_TENSORRT_INCLUDE=/path/to/include
+export ET3_TENSORRT_LIBRARY_NVINFER=/path/to/libnvinfer.so
+export ET3_TENSORRT_LIBRARY_NVINFER_PLUGIN=/path/to/libnvinfer_plugin.so
+export ET3_TENSORRT_LIBRARY_NVONNXPARSER=/path/to/libnvonnxparser.so
+```
+
+## 标定与坐标约定
+
+`calibration.profile` 指向 `scripts/camera_calibration.py import` 生成的合并文件。约定：
+
+```text
+p_camera = R * p_map + t
+```
+
+`world_rvec`/`world_tvec` 即 `R, t`（OpenCV solvePnP 的 map→camera 方向），平移单位为米。
+检测框底边中点按 `output.projection_height_m` 反投影到 map 地面，输出 `position: [x, y]`。
+
+```bash
+./scripts/camera_calibration.py capture      # 海康采图
+./scripts/camera_calibration.py intrinsics   # 棋盘内参
+./scripts/camera_calibration.py extrinsics   # 参考点外参（EPnP）
+./scripts/camera_calibration.py import       # 合并为一键导入文件
+```
+
+## state.json
+
+`output.directory`（默认 `.logs/camera`）下原子写入：
+
+```json
+{
+  "sequence": 12,
+  "timestamp_ms": 1795265275029,
+  "source": "camera",
+  "width": 1440, "height": 1080,
+  "calibrated": true,
+  "latency_ms": 30,
+  "targets": [
+    {"track_id": 4, "class_id": 7, "confidence": 0.91, "class_confidence": 0.83,
+     "bbox": [100, 200, 80, 160], "pixel": [140, 360], "position": [3.42, 1.08]}
+  ]
+}
+```
+
+`position` 为 `null` 表示没有外参或反投影失败。`class_id` 由容器桥按
+`src/camera/bridge/config/camera_bridge.yaml` 映射到机器人编号。

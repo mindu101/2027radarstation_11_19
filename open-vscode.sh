@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 来源：按 Dev Containers 的远程目录 URI 规则打开本工作区。
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 command -v code >/dev/null || { echo '未找到 VS Code 的 code 命令。' >&2; exit 1; }

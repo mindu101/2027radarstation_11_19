@@ -1,3 +1,4 @@
+// 来源：本工程对 roscpp 参数、点云转换和输入检查的共享封装。
 #pragma once
 
 #include <cmath>

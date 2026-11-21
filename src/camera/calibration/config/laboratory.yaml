@@ -1,0 +1,47 @@
+# 来源：汇总海康采图、棋盘内参和 T-DT 式参考点外参所需的实验室参数。
+# 文件路径均相对于这份 YAML。采集、求解和导入共用同一份配置。
+capture:
+  serial_number: ""             # 仅有一台海康相机时可留空
+  pixel_format: BayerRG8           # Mono8 或 BayerRG8，按相机支持格式选择
+  # 相机原曝光 55.9ms 只有约 18 FPS；20ms 约 30~50 FPS。实验室偏暗调大、偏亮调小。
+  # null 沿用相机设置，负数启用自动曝光，正数为固定曝光微秒数。
+  exposure_microseconds: 20000
+  frame_rate_hz: 30
+  frame_timeout_seconds: 2.0
+  preview_max_width_pixels: 1280
+  detection_max_width_pixels: 0     # 0 表示用相机原始分辨率做棋盘检测，保证角点精度
+  detection_gate_width_pixels: 640  # 未找到棋盘时的小图快速门限宽度
+  idle_detection_interval_frames: 2 # 未找到棋盘时每隔多少帧做一次快速门限
+  auto_capture_enabled: true        # 找到完整棋盘后自动拍照
+  auto_capture_target_views: 90     # 自动拍摄张数
+  auto_capture_delay_seconds: 1.0   # 两次自动拍摄的最小间隔，秒
+  reconnect_delay_seconds: 1.0    # ROS 节点断线后的重试间隔
+  optical_frame: camera_optical_frame
+  world_frame: map
+  image_directory: ../data/board
+intrinsics:
+  imported_image_size: null     # 仅当导入的内参缺少宽高时填写标定时的 [宽, 高]，单位像素
+  image_pattern: ../data/board/*.png
+  board_columns: 11             # 横向内角点数
+  board_rows: 8                 # 纵向内角点数
+  square_size_meters: 0.02      # 实测单格边长（米）
+  minimum_views: 8
+  file: ../data/intrinsics.yaml
+extrinsics:
+  file: ../data/extrinsics.yaml
+  reference_image: ../data/reference.png
+  # 参考点的 map 坐标，格式 [x, y, z]，单位米；不是相机位姿矩阵。
+  # z 向上、地面为 z=0；数值是在 lidar 定位的 map 坐标系下量出来的物理位置。
+  # 顺序必须与参考图上的点击顺序一致。至少 4 个，建议 6 个以上、覆盖画面不同区域；
+  # 如果有不同高度的点（例如桌面/墙面标记），外参会比全地面点更稳定。
+  # YAML 不允许 Tab 缩进；下面两种写法等价，推荐块状写法。
+  world_points_meters:
+    - [0.0, 0.0, 0.0]
+    - [2.0, 0.0, 0.0]
+    - [2.0, 1.5, 0.0]
+    - [0.0, 1.5, 0.0]
+  # 顺序与上面的点一致。留空会打开 reference_image 供逐点点击。
+  image_points_pixels: []
+  max_reprojection_error_pixels: 3.0   # 所有参考点的均方根重投影误差上限
+  max_point_reprojection_error_pixels: 5.0  # 单个参考点的重投影误差上限，用于发现误点
+profile: ../data/laboratory.yaml

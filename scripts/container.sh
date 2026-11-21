@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
+# 来源：沿用本工程的 Docker Compose 服务，封装 Noetic 构建、运行和测试入口。
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 compose=(docker compose -f "$root/docker/compose.yaml")
+if [[ -n "${ET3_RADIO_TTY:-}" || -n "${ET3_REFEREE_TTY:-}" ]]; then
+  if [[ "${ET3_RADIO_TTY:-}" -ef "${ET3_REFEREE_TTY:-}" ]]; then
+    echo '无线电接收与裁判上报需要两个不同的串口。' >&2
+    exit 2
+  fi
+  compose+=(-f "$root/docker/serial.compose.yaml")
+fi
 case "${1:-}" in
   build)
     "${compose[@]}" up -d et3
@@ -38,6 +46,15 @@ case "${1:-}" in
       exec roslaunch --port="$master_port" et3_localization radar.launch "$@"
     ' et3-launch "$@"
     ;;
+  camera)
+    "${compose[@]}" up -d camera
+    "${compose[@]}" exec -T camera bash -lc '
+      source /opt/ros/noetic/setup.bash
+      source /work/et3_ws/devel/setup.bash
+      exec timeout 25s python3 scripts/live_check.py camera --timeout 20
+    '
+    ;;
+  camera-stop) "${compose[@]}" stop camera ;;
   shell)
     "${compose[@]}" up -d et3
     "${compose[@]}" exec et3 bash -lc '
@@ -57,6 +74,6 @@ case "${1:-}" in
       exec python3 tests/integration.py
     '
     ;;
-  stop) "${compose[@]}" stop et3 ;;
-  *) echo "Usage: $0 {build|launch [rviz:=true ...]|shell|test|stop}"; exit 2 ;;
+  stop) "${compose[@]}" stop camera et3 ;;
+  *) echo "Usage: $0 {build|launch [rviz:=true ...]|camera|camera-stop|shell|test|stop}"; exit 2 ;;
 esac

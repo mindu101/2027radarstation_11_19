@@ -1,0 +1,16 @@
+# 来源：radar_station_2027 的裁判小地图接口；上报口与只读无线电接收口分开配置。
+# 融合结果先反变换回官方赛场坐标，再按 0x0305 上报，因此这里的场地参数必须与
+# src/fusion/kalman_filter/config/fusion.yaml 中的 field_to_map_* 保持一致。
+device: /dev/ttyUSB1             # 裁判上报口；填写空字符串时仅在本机显示
+baud_rate: 115200
+position_timeout_seconds: 1.0    # 融合观测龄超过该值不再上报，单位秒
+report_period_seconds: 0.10      # 上报周期，秒
+reconnect_delay_seconds: 1.0
+field_frame: referee_field       # 使用官方赛场原点；不假设实验室 map 已对齐
+default_self_color: -1           # 裁判未给出颜色时使用：0 蓝，2 红，-1 未知
+mirror_when_self_blue: true      # 与 fusion.yaml 保持一致
+field_length_m: 28.0
+field_width_m: 15.0
+field_to_map_yaw_deg: 0.0        # 官方赛场 X 轴到 map X 轴，逆时针为正
+field_to_map_x_m: 0.0            # 官方赛场原点到 map 原点的平移，米
+field_to_map_y_m: 0.0

@@ -1,0 +1,72 @@
+# 来源：radar_station/CMakeLists.txt 与 radar_station/trt/CMakeLists.txt，
+# 合并为单一宿主机构建目标；只保留海康相机（Aravis）分支，去掉串口、标定和录像入口。
+cmake_minimum_required(VERSION 3.18)
+project(et3_camera_pipeline C CXX CUDA)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CUDA_FLAGS -use_fast_math)
+# 与参考工程保持一致：只生成 compute_52 PTX，由较新的驱动 JIT 到本机架构。
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 52)
+endif()
+
+find_package(OpenCV REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ARAVIS REQUIRED aravis-0.8)
+
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt)
+find_package(CUDA REQUIRED)
+find_package(TensorRT REQUIRED)
+
+file(GLOB_RECURSE TRTYOLO_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/trtyolo/core/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/trtyolo/utils/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/trtyolo/infer/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/trtyolo/infer/*.cu
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/common/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/common/*.cu
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/efficientRotatedNMSPlugin/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/efficientRotatedNMSPlugin/*.cu
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/efficientIdxNMSPlugin/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin/efficientIdxNMSPlugin/*.cu
+)
+file(GLOB_RECURSE BYTETRACK_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/src/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/src/*.c
+)
+file(GLOB PIPELINE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+
+add_executable(et3_camera_pipeline
+    ${PIPELINE_SOURCES}
+    ${TRTYOLO_SOURCES}
+    ${BYTETRACK_SOURCES}
+)
+
+target_include_directories(et3_camera_pipeline PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/trtyolo
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/trt/plugin
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIR}
+    ${ARAVIS_INCLUDE_DIRS}
+    ${TensorRT_INCLUDE_DIRS}
+    ${CUDA_INCLUDE_DIRS}
+)
+target_link_directories(et3_camera_pipeline PRIVATE ${ARAVIS_LIBRARY_DIRS})
+target_link_libraries(et3_camera_pipeline PRIVATE
+    ${OpenCV_LIBS}
+    ${ARAVIS_LIBRARIES}
+    ${TensorRT_LIBS}
+    ${CUDA_LIBRARIES}
+)
+
+install(TARGETS et3_camera_pipeline RUNTIME DESTINATION bin)
+install(DIRECTORY config DESTINATION share/et3_camera_pipeline)

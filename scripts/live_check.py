@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 来源：按本工程发布的 ROS 消息检查实机数据，供启动脚本判断就绪。
 """容器内实机启动检查：真实数据流比 Docker healthy / ROS 节点存在更可靠。"""
 import argparse
 import math
@@ -8,24 +9,30 @@ from pathlib import Path
 
 import rospy
 import yaml
-from sensor_msgs.message import PointCloud2
+from sensor_msgs.msg import Image, PointCloud2
 from sensor_msgs import point_cloud2
-from std_msgs.message import Bool, Int32
-from et3_radar_msgs.message import TargetStateArray
+from std_msgs.msg import Bool, Int32
+from et3_radar_msgs.msg import TargetStateArray
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['raw', 'pipeline'])
+    parser.add_argument('mode', choices=['raw', 'pipeline', 'camera'])
     parser.add_argument('--timeout', type=float, default=20)
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('timeout must be positive and finite')
+    rospy.init_node('et3_live_check', anonymous=True)
+    if args.mode == 'camera':
+        image = rospy.wait_for_message('/radar/camera/image_raw', Image, timeout=args.timeout)
+        if image.width <= 0 or image.height <= 0 or image.step * image.height != len(image.data):
+            raise ValueError('相机图像尺寸或数据长度无效')
+        print(f'海康图像 {image.width} × {image.height}，{image.encoding}，{len(image.data)} 字节')
+        return 0
     workspace_root = Path(__file__).resolve().parents[1]
     config_path = workspace_root / 'src/lidar/localization/config/radar.yaml'
     config = yaml.safe_load(config_path.read_text())
     checking_raw_cloud = args.mode == 'raw'
-    rospy.init_node('et3_live_check', anonymous=True)
     lock = threading.Lock()
     stats = {}
     errors = []

@@ -1,3 +1,4 @@
+# 来源：本工程的 catkin 构建、日志和 Python 缓存目录。
 build/
 devel/
 install/
@@ -5,3 +6,4 @@ install/
 __pycache__/
 *.pyc
 .catkin_workspace
+.cache/

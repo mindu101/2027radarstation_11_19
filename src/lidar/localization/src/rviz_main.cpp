@@ -1,3 +1,4 @@
+// 来源：复用 radar_docker/container/rviz 的 Qt 原生窗口修复。
 #include <QApplication>
 #include <rviz/visualizer_app.h>
 

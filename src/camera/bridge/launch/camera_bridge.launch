@@ -1,0 +1,12 @@
+<!-- 来源：T-DT_Radar/src/tdt_vision/launch 的节点组织方式；本工程相机流程在宿主机运行，
+     容器内只启动桥节点并把裁判颜色接到融合层使用的 MatchInfo 话题。 -->
+<launch>
+  <arg name="config" default="/work/et3_ws/src/camera/bridge/config/camera_bridge.yaml"/>
+  <arg name="namespace" default="radar"/>
+  <group ns="$(arg namespace)">
+    <node pkg="et3_camera_bridge" type="camera_bridge.py" name="camera_bridge" output="screen">
+      <rosparam file="$(arg config)" command="load"/>
+      <remap from="match_info" to="/radar/radio/match_info"/>
+    </node>
+  </group>
+</launch>

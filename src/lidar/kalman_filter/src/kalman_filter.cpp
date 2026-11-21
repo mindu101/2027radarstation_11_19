@@ -1,3 +1,4 @@
+// 来源：按本项目双频去重和确认规则实现，卡尔曼做内部配对，发布原始观测。
 #include <algorithm>
 #include <array>
 #include <deque>
@@ -18,8 +19,9 @@ class Tracker {
     ros::Time filter_stamp, latest_support_stamp;
     std::array<ros::Time, 2> last_hit_by_source;
     std::array<int, 2> consecutive_hits{{0, 0}};
+    unsigned consecutive_missed_frames = 0;
     geometry_msgs::Vector3 size;
-    double center_height;
+    geometry_msgs::Point last_measured_position;
     int source;
     bool confirmed = false;
   };
@@ -42,9 +44,9 @@ class Tracker {
       association_distance_, mahalanobis_gate_, acceleration_std_,
       measurement_std_[2];
   double lost_timeout_[2], confirmation_gap_[2], initial_position_std_,
-      initial_velocity_std_, prediction_horizon_, marker_lifetime_,
-      predicted_after_;
+      initial_velocity_std_, marker_lifetime_;
   int minimum_confirm_hits_, max_pending_frames_, max_tracks_;
+  unsigned maximum_missed_frames_;
   static Eigen::Vector2d planarPosition(const Detection &detection) {
     return {detection.position.x, detection.position.y};
   }
@@ -154,6 +156,12 @@ class Tracker {
       detections.push_back(detection);
     }
     for (auto &track : tracks_) {
+      // 以最近一次命中的来源计帧，避免两次低频检测之间的高频空帧耗尽额度。
+      // 先计入本帧；下方配到更新的支持点才清零，重叠窗口里的旧点仍算漏检。
+      if (source == track.source &&
+          track.consecutive_missed_frames <= maximum_missed_frames_) {
+        ++track.consecutive_missed_frames;
+      }
       const double elapsed_seconds = (stamp - track.filter_stamp).toSec();
       track.filter.predict(elapsed_seconds, acceleration_std_);
       track.filter_stamp = stamp;
@@ -214,7 +222,8 @@ class Tracker {
         continue;
       }
       track.filter.update(planarPosition(detection), measurement_variance);
-      track.center_height = detection.position.z;
+      track.consecutive_missed_frames = 0;
+      track.last_measured_position = detection.position;
       track.size = detection.size;
       track.source = source;
 
@@ -277,7 +286,7 @@ class Tracker {
       track.last_hit_by_source[source] = detection.latest_stamp;
       track.consecutive_hits[source] = 1;
       track.confirmed = minimum_confirm_hits_ <= 1;
-      track.center_height = detection.position.z;
+      track.last_measured_position = detection.position;
       track.size = detection.size;
       track.source = source;
       tracks_.push_back(track);
@@ -340,28 +349,16 @@ class Tracker {
     clear.action = visualization_msgs::Marker::DELETEALL;
     array.markers.push_back(clear);
     for (const auto &track : tracks_) {
-      if (!track.confirmed || now < track.filter_stamp)
+      const bool missed_too_many_frames =
+          track.consecutive_missed_frames > maximum_missed_frames_;
+      if (!track.confirmed || missed_too_many_frames || now < track.filter_stamp)
         continue;
-      // 发布时外推副本，不能提前推进滤波器，否则稍后到达的真实观测会变成“过去数据”。
-      et3::Kalman predicted = track.filter;
-      predicted.predict((now - track.filter_stamp).toSec(), acceleration_std_);
+      // 定时器可以重复发布同一观测。坐标与 last_seen 始终对应同一次有效命中。
       et3_radar_msgs::TargetState state;
       state.id = track.id;
-      state.position.x = predicted.state[0];
-      state.position.y = predicted.state[1];
-      state.position.z = track.center_height;
-      state.velocity.x = predicted.state[2];
-      state.velocity.y = predicted.state[3];
-      state.velocity.z = 0;
+      state.position = track.last_measured_position;
       state.size = track.size;
-      for (int row = 0; row < 4; ++row) {
-        for (int column = 0; column < 4; ++column) {
-          const int flat_index = row * 4 + column;
-          state.covariance[flat_index] = predicted.covariance(row, column);
-        }
-      }
-      state.predicted =
-          (now - track.latest_support_stamp).toSec() > predicted_after_;
+      state.predicted = false;
       state.last_seen = track.latest_support_stamp;
       state.last_source = track.source;
       output.targets.push_back(state);
@@ -376,34 +373,19 @@ class Tracker {
       box.scale.x = std::max(0.02, track.size.x);
       box.scale.y = std::max(0.02, track.size.y);
       box.scale.z = std::max(0.02, track.size.z);
-      box.color.r = state.predicted ? 1.0 : 0.1;
+      box.color.r = 0.1;
       box.color.g = 1.0;
       box.color.b = 0.2;
       box.color.a = 0.4;
       box.lifetime = ros::Duration(marker_lifetime_);
       array.markers.push_back(box);
-      visualization_msgs::Marker arrow = box;
-      arrow.ns = "velocity";
-      arrow.type = visualization_msgs::Marker::ARROW;
-      arrow.pose.position = geometry_msgs::Point();
-      arrow.points.push_back(state.position);
-      auto end = state.position;
-      end.x += state.velocity.x * prediction_horizon_;
-      end.y += state.velocity.y * prediction_horizon_;
-      arrow.points.push_back(end);
-      arrow.scale.x = 0.05;
-      arrow.scale.y = 0.1;
-      arrow.scale.z = 0.15;
-      arrow.color.a = 1;
-      array.markers.push_back(arrow);
       visualization_msgs::Marker text = box;
       text.ns = "ids";
       text.type = visualization_msgs::Marker::TEXT_VIEW_FACING;
       text.pose.position.z += track.size.z / 2 + 0.2;
       text.scale.z = 0.18;
       text.color.a = 1;
-      text.text =
-          std::to_string(track.id) + (state.predicted ? " predicted" : "");
+      text.text = std::to_string(track.id);
       array.markers.push_back(text);
     }
     track_publisher_.publish(output);
@@ -441,14 +423,12 @@ public:
         et3::readNumberParameter(private_handle_, "initial_position_std", 0.3);
     initial_velocity_std_ =
         et3::readNumberParameter(private_handle_, "initial_velocity_std", 2.0);
-    prediction_horizon_ =
-        et3::readNumberParameter(private_handle_, "prediction_horizon", 0.5);
     marker_lifetime_ =
         et3::readNumberParameter(private_handle_, "marker_lifetime", 0.3);
-    predicted_after_ =
-        et3::readNumberParameter(private_handle_, "predicted_after", 0.25);
     minimum_confirm_hits_ =
         et3::readIntegerParameter(private_handle_, "min_confirm_hits", 3);
+    maximum_missed_frames_ =
+        et3::readIntegerParameter(private_handle_, "maximum_missed_frames", 4, 0);
     max_pending_frames_ =
         et3::readIntegerParameter(private_handle_, "max_pending_frames", 200);
     max_tracks_ = et3::readIntegerParameter(private_handle_, "max_tracks", 100);

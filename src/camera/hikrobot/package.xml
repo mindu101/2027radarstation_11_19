@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- 来源：本项目的 ROS Noetic 相机节点，使用海康 MVS SDK 取流。 -->
+<package format="2">
+  <name>et3_hikrobot</name>
+  <version>0.1.0</version>
+  <description>Hikrobot raw image and camera calibration publisher.</description>
+  <maintainer email="mindu@example.com">mindu</maintainer><license>BSD-3-Clause</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>rospy</exec_depend><exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend><exec_depend>tf</exec_depend><exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend><exec_depend>python3-yaml</exec_depend>
+</package>

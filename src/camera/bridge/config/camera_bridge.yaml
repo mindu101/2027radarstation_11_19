@@ -1,0 +1,14 @@
+# 来源：radar_station/src/dashboard.cpp 输出的 state.json 字段约定。
+# 本桥节点只做“宿主相机流程 -> ROS 话题”的搬运，不参与标定和推理。
+# 路径相对仓库根目录；容器内仓库挂载在 /work/et3_ws。
+state_file: "/work/et3_ws/.logs/camera/state.json"
+poll_period_seconds: 0.02          # state.json 轮询周期，秒
+stale_after_seconds: 1.0           # 快照时间超过该值视为相机断流，不再发布新观测
+default_self_color: -1             # 裁判未给出己方颜色时使用：0 蓝，2 红，-1 未知
+# 装甲板类别编号到机器人编号的映射，顺序必须与 fusion.yaml 的 robot_numbers 完全一致。
+# 槽位顺序采用官方 1、2、3、4、5、7 号；254 为哨兵类别，蓝红表中都存在。
+# 这些类别编号来自 radar_station 的 robot_classes 默认表；若模型标签不同，只需改这里。
+robot_numbers: [1, 2, 3, 4, 5, 7]
+class_ids:
+  blue: [0, 1, 2, 3, 5, 254]
+  red: [6, 7, 8, 9, 11, 254]

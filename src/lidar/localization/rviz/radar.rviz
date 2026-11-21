@@ -1,3 +1,4 @@
+# 来源：按本工程点云、检测框和实测轨迹话题配置 RViz。
 Panels:
   - Class: rviz/Displays
     Name: Displays
@@ -66,7 +67,7 @@ Visualization Manager:
       Marker Topic: /radar/markers/low
       Queue Size: 10
     - Class: rviz/MarkerArray
-      Name: KF tracks and velocity
+      Name: Measured track positions
       Enabled: true
       Marker Topic: /radar/markers/tracks
       Queue Size: 10

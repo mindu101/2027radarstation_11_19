@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 来源：复用 radar_docker 的驱动与网络脚本，编排本工程实机启动和就绪检查。
 # 实机一键启动。复用原驱动；所有 ROS 命令、编译与检查仍在 Noetic 容器内执行。
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -6,17 +7,26 @@ RADAR_ROOT=/home/mindu/radar/radar_docker
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export ET3_ROS_MASTER_URI=http://127.0.0.1:11321
 ET3=(docker compose -f "$ROOT/docker/compose.yaml")
+if [[ -n "${ET3_RADIO_TTY:-}" || -n "${ET3_REFEREE_TTY:-}" ]]; then
+  if [[ "${ET3_RADIO_TTY:-}" -ef "${ET3_REFEREE_TTY:-}" ]]; then
+    echo '无线电接收与裁判上报需要两个不同的串口。' >&2
+    exit 2
+  fi
+  ET3+=(-f "$ROOT/docker/serial.compose.yaml")
+fi
 DRIVER=(docker compose --project-directory "$RADAR_ROOT" -f "$RADAR_ROOT/compose.yaml")
 action=start
 rviz=true
+use_camera=true
 build=true
 for arg in "$@"; do
   case "$arg" in
     start|restart|stop|status) action=$arg ;;
+    --no-camera) use_camera=false ;;
     --headless) rviz=false ;;
     --no-build) build=false ;;
     -h|--help)
-      echo "用法：$0 [start|restart|stop|status] [--headless] [--no-build]"
+      echo "用法：$0 [start|restart|stop|status] [--headless] [--no-build] [--no-camera]"
       echo '默认：增量编译、确保真实点云、重启本工程处理链路、采集背景、打开 RViz。'
       echo 'stop 只停止本工程处理节点；雷达驱动及其 Master 保留。'
       exit 0 ;;
@@ -37,6 +47,8 @@ run_ros() {
   ' et3-live "$@"
 }
 stop_pipeline() {
+  "$ROOT/scripts/camera-pipeline.sh" stop || true
+  "${ET3[@]}" stop camera
   if [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]; then
     "${ET3[@]}" exec -T et3 python3 /work/et3_ws/scripts/stop_pipeline.py
   fi
@@ -49,6 +61,10 @@ fi
 if [[ "$action" == status ]]; then
   "${DRIVER[@]}" ps
   "${ET3[@]}" ps
+  "$ROOT/scripts/camera-pipeline.sh" status || true
+  if [[ -n "$("${ET3[@]}" ps --status running -q camera)" ]]; then
+    run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py camera --timeout 8
+  fi
   run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py raw --timeout 8
   run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 8
   exit 0
@@ -136,6 +152,10 @@ if ! run_ros timeout --signal=INT 45s python3 /work/et3_ws/scripts/live_check.py
   tail -60 "$ROOT/.logs/live/launch.log"
   echo '链路检查未通过，日志保留在 .logs/live/launch.log。' >&2
   exit 1
+fi
+if [[ "$use_camera" == true ]]; then
+  # 相机检测在宿主机运行：容器里没有 OpenCV/CUDA/TensorRT，桥节点在容器内读取结果文件。
+  "$ROOT/scripts/camera-pipeline.sh" start
 fi
 echo "启动成功。日志：$ROOT/.logs/live/launch.log"
 echo "停止处理：$ROOT/start.sh stop；重新采集背景：$ROOT/start.sh restart --no-build"

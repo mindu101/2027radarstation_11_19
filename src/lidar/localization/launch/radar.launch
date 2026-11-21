@@ -1,15 +1,37 @@
+<!-- 来源：按本工程 Noetic 节点及话题关系组织雷达、串口与 RViz。 -->
 <launch>
   <arg name="config" default="$(find et3_localization)/config/radar.yaml" />
   <arg name="rviz" default="false" />
   <arg name="namespace" default="radar" />
+  <arg name="radio" default="true" />
+  <arg name="radio_config" default="$(find et3_serial_receiver)/config/radio.yaml" />
+  <arg name="fusion" default="true" />
+  <arg name="fusion_config" default="$(find et3_fusion)/config/fusion.yaml" />
+  <arg name="camera_bridge" default="true" />
+  <arg name="camera_bridge_config" default="$(find et3_camera_bridge)/config/camera_bridge.yaml" />
+  <arg name="referee_map_config" default="$(find et3_serial_receiver)/config/referee_map.yaml"/>
+  <arg name="rviz_config" default="$(find et3_localization)/rviz/radar.rviz"/>
   <group ns="$(arg namespace)">
     <rosparam command="load" file="$(arg config)" />
+    <node if="$(arg radio)" pkg="et3_serial_receiver" type="serial_receiver.py" name="radio" output="screen">
+      <rosparam command="load" file="$(arg radio_config)" />
+    </node>
+    <node if="$(arg radio)" pkg="et3_serial_receiver" type="referee_map.py" name="referee_map" output="screen">
+      <rosparam command="load" file="$(arg referee_map_config)"/>
+    </node>
     <node pkg="et3_localization" type="localization_node" name="localization" output="screen" required="true" />
     <node pkg="et3_foreground" type="foreground_node" name="foreground_Kdtree" output="screen" required="true" />
     <node pkg="et3_cluster" type="cluster_node" name="cluster" output="screen" required="true" />
     <node pkg="et3_kalman" type="kalman_filter_node" name="kalman_filter" output="screen" required="true" />
+    <node if="$(arg camera_bridge)" pkg="et3_camera_bridge" type="camera_bridge.py" name="camera_bridge" output="screen">
+      <rosparam file="$(arg camera_bridge_config)" command="load"/>
+      <remap from="match_info" to="radio/match_info"/>
+    </node>
+    <node if="$(arg fusion)" pkg="et3_fusion" type="fusion" name="fusion" output="screen" required="true">
+      <rosparam file="$(arg fusion_config)" command="load"/>
+    </node>
   </group>
-  <node if="$(arg rviz)" pkg="et3_localization" type="et3_rviz" name="et3_rviz" args="-d $(find et3_localization)/rviz/radar.rviz">
+  <node if="$(arg rviz)" pkg="et3_localization" type="et3_rviz" name="et3_rviz" args="-d $(arg rviz_config)">
     <env name="DISABLE_ROS1_EOL_WARNINGS" value="1" />
   </node>
 </launch>

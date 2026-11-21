@@ -1,4 +1,5 @@
 <?xml version="1.0"?>
+<!-- 来源：按 catkin package.xml 格式声明本节点或消息包的 Noetic 依赖。 -->
 <package format="2">
   <name>et3_localization</name><version>0.1.0</version>
   <description>ET3 fixed radar perception pipeline for ROS1 Noetic.</description>
@@ -15,4 +16,5 @@
   <depend>et3_radar_msgs</depend>
   <depend>rviz</depend>
   <build_depend>qtbase5-dev</build_depend>
+  <exec_depend>et3_serial_receiver</exec_depend>
 </package>

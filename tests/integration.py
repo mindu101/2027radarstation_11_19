@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
+# 来源：本工程在独立 Noetic Master 上用合成点云、检测帧及伪串口验证节点。
 """容器内 ROS 集成测试。独立 master 11339，不连接实机驱动，不改正式 YAML。"""
+import json
 import os
 import signal
+import select
+import tempfile
 import subprocess
 import time
 import socket
@@ -63,11 +67,17 @@ try:
     wait(ready, what='test ROS master')
     import rospy
     from std_msgs.msg import Header, Bool
+    from diagnostic_msgs.msg import DiagnosticArray
+    from et3_radio_interface.msg import Position
+    from et3_serial_receiver.msg import MatchResult, MatchStatus
+    from et3_vision_interface.msg import (CameraObservation, CameraObservationArray,
+                                          FusionTarget, FusionTargetArray, MatchInfo)
     from geometry_msgs.msg import TransformStamped
     from sensor_msgs.msg import PointCloud2
     from sensor_msgs import point_cloud2 as pc
     from visualization_msgs.msg import MarkerArray
-    from et3_radar_msgs.msg import CloudWindow, Detection, DetectionArray, TargetStateArray
+    from et3_radar_msgs.msg import (CloudWindow, Detection, DetectionArray, TargetState,
+                                    TargetStateArray)
     rospy.init_node('et3_integration', anonymous=True, disable_signals=True)
     base = yaml.safe_load((ROOT / 'src/lidar/localization/config/radar.yaml').read_text())
     received = {}
@@ -101,7 +111,7 @@ try:
         ('extrinsics', TransformStamped), ('foreground/high', CloudWindow), ('foreground/low', CloudWindow),
         ('detections/high', DetectionArray), ('detections/low', DetectionArray),
         ('tracks', TargetStateArray), ('markers/high', MarkerArray), ('markers/low', MarkerArray), ('markers/tracks', MarkerArray)]}
-    pipeline = start(['roslaunch', '--port='+str(PORT), 'et3_localization', 'radar.launch', 'config:='+str(config)], 'pipeline')
+    pipeline = start(['roslaunch', '--port='+str(PORT), 'et3_localization', 'radar.launch', 'config:='+str(config), 'radio:=false', 'camera_bridge:=false'], 'pipeline')
     raw = rospy.Publisher('/qa/raw', PointCloud2, queue_size=2)
     wait(lambda: raw.get_num_connections() > 0, what='pipeline input subscriber')
     seq = 0
@@ -156,7 +166,9 @@ try:
             for _ in range(5):cloud([(6.,0.,0.)]+points);time.sleep(.1)
         boxes=[m for a in topics['markers/'+route] for m in a.markers if m.action==0]
         check(bool(boxes) and np.allclose([boxes[-1].color.r,boxes[-1].color.g,boxes[-1].color.b],color), route+' observation Marker color')
-    check(any(m.ns=='velocity' and len(m.points)==2 for a in topics['markers/tracks'] for m in a.markers), 'KF velocity arrows in map')
+    track_markers = [marker for message in topics['markers/tracks'] for marker in message.markers]
+    check(any(marker.ns == 'tracks' for marker in track_markers), 'measured track boxes in map')
+    check(all(marker.ns != 'velocity' for marker in track_markers), 'no predicted velocity arrows')
     # 空输入应清空窗口，不保留旧云；同时确认低频输出的时间戳随真实帧推进。
     for _ in range(24):cloud([(6.,0.,0.)]);time.sleep(.1)
     check(topics['foreground/low'][-1].cloud.width==0, 'sliding window evicts old points on empty foreground frames')
@@ -199,7 +211,7 @@ try:
         pubs=[rospy.Publisher(ns+'/detections/'+s,DetectionArray,queue_size=30) for s in ['high','low']]
         wait(lambda: all(pub.get_num_connections() for pub in pubs),what=name+' subscriber')
         return p,pubs,values
-    def obs(pub, source, x=None, stamp=None, support=None):
+    def obs(pub, source, x=None, stamp=None, support=None, y=0.0, z=0.3):
         message = DetectionArray()
         message.header = Header(stamp=stamp or rospy.Time.now(), frame_id='map')
         message.source = source
@@ -208,7 +220,8 @@ try:
         if x is not None:
             detection = Detection()
             detection.position.x = x
-            detection.position.z = .3
+            detection.position.y = y
+            detection.position.z = z
             detection.size.x = .5
             detection.size.y = .4
             detection.size.z = .6
@@ -243,6 +256,37 @@ try:
     check(values[-1].targets, 'low track survives longer than high timeout between low frames')
     stop(p)
 
+    for miss_limit in (0, 2):
+        process, publishers, snapshots = tracker('qa_miss_limit_' + str(miss_limit), {
+            'maximum_missed_frames': miss_limit, 'min_confirm_hits': 1,
+            'low_lost_timeout': 10.0, 'reorder_delay': 0.0, 'publish_hz': 40.0,
+        })
+        first_hit = obs(publishers[1], 1, 10.0)
+        wait(lambda: snapshots and snapshots[-1].targets, what='first low-frequency hit')
+        original_id = snapshots[-1].targets[0].id
+
+        # 在每次低频检测之间插入高频空帧。输出定时器的节拍也不能计作漏检。
+        for miss_number in range(1, miss_limit + 2):
+            frame_stamp = obs(publishers[0], 0)
+            # 低频框仍只含上次命中的历史点，不能当作新的实测命中。
+            obs(publishers[1], 1, 10.0, stamp=frame_stamp, support=first_hit)
+            after_processing = frame_stamp + rospy.Duration(0.12)
+            wait(lambda: snapshots[-1].header.stamp >= after_processing,
+                 what='track snapshot after detection frame')
+            targets = snapshots[-1].targets
+            if miss_number <= miss_limit:
+                check(len(targets) == 1 and targets[0].last_seen == first_hit,
+                      f'limit {miss_limit}: keep last measurement on miss {miss_number}')
+            else:
+                check(not targets, f'limit {miss_limit}: suppress track on miss {miss_number}')
+
+        new_hit = obs(publishers[0], 0, 10.1)
+        wait(lambda: snapshots[-1].targets and snapshots[-1].targets[0].last_seen == new_hit,
+             what='valid observation restores publication')
+        check(snapshots[-1].targets[0].id == original_id,
+              'other source restores the original ID before internal expiry')
+        stop(process)
+
     p,pubs,values=tracker('qa_nms')
     for _ in range(5):
         stamp=rospy.Time.now()
@@ -265,14 +309,37 @@ try:
     stop(p)
 
     p,pubs,values=tracker('qa_motion')
-    for i in range(35):
-        obs(pubs[0],0,2.+i*.05+(.012 if i%2 else -.012));time.sleep(.1)
-    wait(lambda:any(m.targets for m in values),what='motion estimate')
-    state=next(m.targets[0] for m in reversed(values) if m.targets)
-    check(.25<state.velocity.x<.75,'KF estimates ~0.5m/s motion from noisy positions')
-    covariance=np.array(state.covariance).reshape(4,4)
-    check(np.isfinite(covariance).all() and np.allclose(covariance,covariance.T) and np.linalg.eigvalsh(covariance).min()>0,
-          'KF covariance is finite, symmetric and positive definite')
+    measurements = {}
+    for frame_index in range(12):
+        offset = 0.012 if frame_index % 2 else -0.012
+        position = (2.0 + frame_index * 0.05 + offset, -offset, 0.3 + offset)
+        latest_stamp = obs(pubs[0], 0, position[0], y=position[1], z=position[2])
+        measurements[latest_stamp] = position
+        time.sleep(0.1)
+
+    # 再发一帧空检测，让关联模型继续预测，但不产生新的实测坐标。
+    empty_stamp = obs(pubs[0], 0)
+    def published_after_miss():
+        for message in reversed(values):
+            if message.header.stamp < empty_stamp + rospy.Duration(0.2):
+                break
+            if message.targets and message.targets[0].last_seen == latest_stamp:
+                return True
+        return False
+    wait(published_after_miss, what='held measurement after an empty detection frame')
+    observed_ids = set()
+    observed_stamps = set()
+    for message in list(values):
+        for target in message.targets:
+            measured_position = measurements[target.last_seen]
+            published_position = (target.position.x, target.position.y, target.position.z)
+            assert published_position == measured_position and not target.predicted
+            assert (target.velocity.x, target.velocity.y, target.velocity.z) == (0, 0, 0)
+            assert not any(target.covariance)
+            observed_ids.add(target.id)
+            observed_stamps.add(target.last_seen)
+    check(len(observed_ids) == 1 and len(observed_stamps) >= 2,
+          'same track ID publishes exact XYZ for each observation and holds it across a miss')
     stamp=rospy.Time.now()-rospy.Duration(10)
     obs(pubs[0],0,100.,stamp=stamp)
     time.sleep(.2)
@@ -296,6 +363,296 @@ try:
     wait(lambda:ext_values,what='external transformed cloud')
     check(np.allclose(list(pc.read_points(ext_values[-1],field_names=('x','y','z')))[0],[5,0,0]),'reserved field localization interface accepts T_map_lidar')
     stop(p)
+
+    # 伪串口使用参考程序生成的固定帧，避免收端和测试共享同一份 CRC 实现。
+    with tempfile.TemporaryDirectory() as temporary:
+        device_path = Path(temporary) / 'radio'
+        rospy.set_param('/qa_serial', {
+            'device': str(device_path), 'baud_rate': 115200,
+            'reconnect_delay_seconds': .05, 'diagnostic_period_seconds': .03,
+            'stale_after_seconds': .25,
+        })
+        diagnostics = watch('/qa_serial/status', DiagnosticArray)
+        match_status = watch('/qa_serial/match_status', MatchStatus)
+        match_results = watch('/qa_serial/match_result', MatchResult)
+        position_messages = watch('/qa_serial/position', Position)
+        match_infos = watch('/qa_serial/match_info', MatchInfo)
+        receiver = start(['rosrun', 'et3_serial_receiver', 'serial_receiver.py',
+                          '__name:=qa_serial'], 'radio')
+        def serial_status():
+            return diagnostics[-1].status[0].message if diagnostics else None
+        wait(lambda: serial_status() == 'disconnected', what='radio with missing device')
+        def attach_terminal():
+            master, slave = os.openpty()
+            device_path.symlink_to(os.ttyname(slave))
+            os.close(slave)
+            wait(lambda: serial_status() == 'waiting for frame', what='radio connected')
+            return master
+        terminal = attach_terminal()
+        try:
+            valid_frame = bytes.fromhex('a5 02 00 03 1c 01 00 01 02 fd ed')
+            damaged = valid_frame[:-1] + bytes([valid_frame[-1] ^ 1])
+            os.write(terminal, b'noise' + damaged + valid_frame[:3])
+            time.sleep(.05)
+            os.write(terminal, valid_frame[3:] + valid_frame)
+            wait(lambda: serial_status() == 'receiving', what='radio reassembled frames')
+            counters = {item.key: item.value for item in diagnostics[-1].status[0].values}
+            check(counters['received_frames'] == '2' and counters['rejected_frames'] == '1',
+                  'serial framing recovers after noise and CRC error')
+            wait(lambda: serial_status() == 'expired', what='radio data expiration')
+            # 链路接受了 CRC 正确的短帧，但它不足以解码比赛时钟。
+            check(not match_status, 'short match payload cannot produce a clock event')
+            referee_clock = bytes.fromhex('a5 0b 00 03 08 01 00 41 90 01 08 07 06 05 04 03 02 01 45 f3')
+            blue_wins = bytes.fromhex('a5 01 00 04 41 02 00 02 9c b8')
+            os.write(terminal, referee_clock[:8])
+            time.sleep(.05)
+            os.write(terminal, referee_clock[8:] + blue_wins)
+            wait(lambda: match_status and match_results, what='referee match clock and result')
+            clock = match_status[-1]
+            check((clock.game_type, clock.game_progress, clock.remaining_seconds,
+                   clock.referee_sync_timestamp) == (1, 4, 400, 0x0102030405060708),
+                  'fragmented referee frame decodes game type, phase, clock and sync timestamp')
+            check(len(match_results) == 1 and match_results[0].winner == MatchResult.BLUE_WINS,
+                  'adjacent result frame publishes one blue-win event')
+            os.write(terminal, valid_frame[:4])
+        finally:
+            device_path.unlink()
+            os.close(terminal)
+        wait(lambda: serial_status() == 'disconnected', what='radio unplug')
+        terminal = attach_terminal()
+        try:
+            os.write(terminal, valid_frame[4:] + valid_frame)
+            wait(lambda: serial_status() == 'receiving', what='radio reconnected')
+            counters = {item.key: item.value for item in diagnostics[-1].status[0].values}
+            check(counters['received_frames'] == '5',
+                  'serial reconnect discards partial frames from the old session')
+            # 第二个 PTY 模拟独立裁判上报口，帧字节由参考工程的编码器生成。
+            position_frame = bytes.fromhex('a5 18 00 06 93 01 0a 64 00 c8 00 e7 03 6f 00 '
+                                           '2c 01 90 01 f4 01 58 02 09 03 6f 00 bc 02 20 03 95 9e')
+            os.write(terminal, position_frame)
+            wait(lambda: position_messages, what='radio position array')
+            position = position_messages[-1]
+            slots = {slot: (position.x_cm[slot], position.y_cm[slot])
+                     for slot in range(6) if position.x_cm[slot] or position.y_cm[slot]}
+            check(slots == {0: (100, 200), 2: (300, 400), 3: (500, 600), 5: (700, 800)},
+                  '0x0A01 maps wire order 1/3/4/7 into T-DT six-slot enemy array')
+            # 0x0201 帧由 radar_station_2027/tools/rm2027_protocol.py 生成，robot_id=101 即红方。
+            robot_status = bytes.fromhex('a5 12 00 07 7c 01 02 65 11 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 73 fb')
+            os.write(terminal, robot_status)
+            wait(lambda: match_infos and match_infos[-1].self_color == 2,
+                  what='robot status publishes self colour')
+            referee_terminal, referee_slave = os.openpty()
+            rospy.set_param('/qa_referee', {
+                'device': os.ttyname(referee_slave), 'baud_rate': 115200,
+                'field_frame': 'referee_field', 'position_timeout_seconds': .4,
+                'report_period_seconds': .05, 'reconnect_delay_seconds': .05,
+                'default_self_color': 2, 'mirror_when_self_blue': True,
+                'field_length_m': 28., 'field_width_m': 15.,
+                'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+            })
+            map_markers = watch('/qa_referee/markers', MarkerArray)
+            map_node = start(['rosrun', 'et3_serial_receiver', 'referee_map.py',
+                              '__name:=qa_referee', 'fusion/targets:=/qa_referee/targets',
+                              'radio/match_info:=/qa_referee/match_info'],
+                             'referee_map')
+            referee_targets = rospy.Publisher('/qa_referee/targets', FusionTargetArray, queue_size=1)
+            referee_match = rospy.Publisher('/qa_referee/match_info', MatchInfo, queue_size=1)
+            try:
+                wait(lambda: map_markers, what='local referee map')
+                wait(lambda: referee_targets.get_num_connections() > 0, what='referee fusion subscriber')
+                info = MatchInfo(); info.self_color = 2; info.match_time = 0
+                referee_match.publish(info)
+                fused = FusionTargetArray()
+                fused.header.stamp = rospy.Time.now()
+                fused.header.frame_id = 'map'
+                for target_id, (x, y) in {0: (1., 2.), 2: (3., 4.), 3: (5., 6.), 5: (7., 8.)}.items():
+                    target = FusionTarget()
+                    target.target_id = target_id
+                    target.x_m, target.y_m = x, y
+                    target.observation_age_seconds = 0.
+                    target.source = FusionTarget.SOURCE_CAMERA_LIDAR
+                    target.valid = True
+                    fused.targets.append(target)
+                for _ in range(4):
+                    referee_match.publish(info)
+                    referee_targets.publish(fused)
+                    time.sleep(.05)
+                wait(lambda: any(m.action == 0 for m in map_markers[-1].markers), what='field markers')
+                positions = {m.id: (m.pose.position.x, m.pose.position.y)
+                             for m in map_markers[-1].markers if m.action == 0}
+                check(positions == {0: (1, 2), 2: (3, 4), 3: (5, 6), 5: (7, 8)},
+                      'fused targets show in field metres and exclude missing slots')
+                expected_report = bytes.fromhex(
+                    'a5 30 00 00 1e 05 03 64 00 c8 00 00 00 00 00 2c 01 90 01 f4 01 58 02 '
+                    '00 00 00 00 bc 02 20 03' + ' 00' * 24 + ' 6e 91')
+                report = bytearray()
+                while len(report) < len(expected_report):
+                    assert select.select([referee_terminal], [], [], 2)[0], 'missing map report'
+                    report.extend(os.read(referee_terminal, len(expected_report) - len(report)))
+                check(bytes(report) == expected_report, 'separate referee port emits exact reference 0x0305 frame')
+                os.write(terminal, referee_clock)
+                wait(lambda: all(m.action == 2 for m in map_markers[-1].markers),
+                     what='expired positions cleared')
+                while select.select([referee_terminal], [], [], 0)[0]:
+                    os.read(referee_terminal, 4096)
+                check(not select.select([referee_terminal], [], [], .15)[0],
+                      'old positions expire independently of other radio traffic')
+            finally:
+                stop(map_node)
+                os.close(referee_terminal)
+                os.close(referee_slave)
+        finally:
+            os.close(terminal)
+            stop(receiver)
+
+    # 相机桥：宿主 state.json -> CameraObservationArray，类别映射与快照超时。
+    with tempfile.TemporaryDirectory() as temporary:
+        state_path = Path(temporary) / 'state.json'
+        rospy.set_param('/qa_camera_bridge/camera_bridge', {
+            'state_file': str(state_path), 'poll_period_seconds': .02,
+            'stale_after_seconds': .2, 'default_self_color': 2,
+            'robot_numbers': [1, 2, 3, 4, 5, 7],
+            'class_ids': {'blue': [0, 1, 2, 3, 5, 254], 'red': [6, 7, 8, 9, 11, 254]},
+        })
+        bridge_observations = watch('/qa_camera_bridge/camera/observations', CameraObservationArray)
+        bridge = start(['rosrun', 'et3_camera_bridge', 'camera_bridge.py',
+                        '__ns:=/qa_camera_bridge', '__name:=camera_bridge',
+                        'match_info:=/qa_camera_bridge/match_info'], 'camera_bridge')
+        try:
+            time.sleep(.2)
+            state_path.write_text(json.dumps({
+                'sequence': 1, 'timestamp_ms': int(time.time() * 1000),
+                'targets': [{'track_id': 9, 'class_id': 7, 'confidence': .9,
+                             'class_confidence': .8, 'position': [3.0, 4.0]}]}))
+            wait(lambda: bridge_observations and bridge_observations[-1].observations,
+                 what='camera bridge observation')
+            observation = bridge_observations[-1].observations[0]
+            check((observation.side, observation.robot_id, observation.x_m, observation.y_m,
+                   observation.position_valid) == (2, 2, 3.0, 4.0, True),
+                  'camera class id maps to red robot 2 in map metres')
+            state_path.write_text(json.dumps({
+                'sequence': 2, 'timestamp_ms': int((time.time() - 1.0) * 1000),
+                'targets': [{'track_id': 9, 'class_id': 7, 'position': [3.0, 4.0]}]}))
+            wait(lambda: bridge_observations and not bridge_observations[-1].observations,
+                 what='stale camera snapshot publishes empty observation array')
+        finally:
+            stop(bridge)
+
+    # 融合层：无线电优先、相机+激光雷达、仅相机/仅激光雷达和按来源的漏检帧数限制。
+    rospy.set_param('/qa_fusion/fusion', {
+        'publish_period_seconds': .02,
+        'prediction_horizon_seconds': 0.,
+        'radio_uses_latest_measurement_directly': True,
+        'radio_observation_timeout_seconds': .2,
+        'camera_observation_timeout_seconds': .2,
+        'lidar_observation_timeout_seconds': .2,
+        'radio_maximum_missed_frames': 2,
+        'camera_maximum_missed_frames': 1,
+        'lidar_maximum_missed_frames': 2,
+        'lidar_camera_time_window_seconds': .2,
+        'lidar_camera_gate_meters': .9,
+        'association_history_length': 20,
+        'process_noise_position': 10., 'process_noise_velocity': 100.,
+        'initial_position_variance': 1., 'initial_velocity_variance': 9.,
+        'camera_measurement_variance': 1., 'lidar_measurement_variance': .25,
+        'radio_measurement_variance': .25, 'maximum_prediction_interval_seconds': .5,
+        'default_self_color': 2, 'mirror_when_self_blue': True,
+        'field_length_m': 28., 'field_width_m': 15.,
+        'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+        'ignored_sentinel_x_cm': 2800, 'ignored_sentinel_y_cm': 1500,
+        'robot_numbers': [1, 2, 3, 4, 5, 7],
+    })
+    fused_output = watch('/qa_fusion/fusion/targets', FusionTargetArray)
+    camera_pub = rospy.Publisher('/qa_fusion/camera/observations', CameraObservationArray, queue_size=2)
+    lidar_pub = rospy.Publisher('/qa_fusion/tracks', TargetStateArray, queue_size=2)
+    radio_pub = rospy.Publisher('/qa_fusion/radio/position', Position, queue_size=2)
+    match_pub = rospy.Publisher('/qa_fusion/radio/match_info', MatchInfo, queue_size=1)
+    fusion_node = start(['rosrun', 'et3_fusion', 'fusion', '__ns:=/qa_fusion'], 'fusion')
+    try:
+        wait(lambda: camera_pub.get_num_connections() > 0 and lidar_pub.get_num_connections() > 0
+             and radio_pub.get_num_connections() > 0 and match_pub.get_num_connections() > 0,
+             what='fusion subscribers')
+        info = MatchInfo(); info.self_color = 2; info.match_time = 0
+        for _ in range(3):
+            match_pub.publish(info); time.sleep(.03)
+
+        def output(slot):
+            for message in reversed(fused_output):
+                for target in message.targets:
+                    if target.target_id == slot:
+                        return target
+            return None
+
+        def emit_camera(robot_id=2, x=5., y=0., side=0):
+            message = CameraObservationArray()
+            message.header.stamp = rospy.Time.now(); message.header.frame_id = 'map'
+            observation = CameraObservation()
+            observation.header.stamp = message.header.stamp
+            observation.side = side; observation.robot_id = robot_id; observation.class_id = 7
+            observation.x_m = x; observation.y_m = y
+            observation.confidence = .9; observation.class_confidence = .8
+            observation.position_valid = True
+            message.observations.append(observation)
+            camera_pub.publish(message)
+
+        def emit_lidar(track_id=42, x=5.1, y=0.):
+            message = TargetStateArray()
+            message.header.stamp = rospy.Time.now(); message.header.frame_id = 'map'
+            track = TargetState(); track.id = track_id
+            track.position.x = x; track.position.y = y; track.position.z = 0.
+            track.last_seen = message.header.stamp; track.last_source = 1
+            track.predicted = False
+            message.targets.append(track)
+            lidar_pub.publish(message)
+
+        def emit_radio(x_cm=1000, y_cm=0):
+            message = Position(); message.header.stamp = rospy.Time.now()
+            message.x_cm = [0] * 6; message.y_cm = [0] * 6
+            message.x_cm[1] = x_cm; message.y_cm[1] = y_cm
+            radio_pub.publish(message)
+
+        def emit_vision():
+            # 先让相机观测进入融合，再发激光雷达；否则两者同一瞬间到达时关联可能还没投票。
+            emit_camera()
+            wait(lambda: output(1) and output(1).valid
+                 and output(1).source in (FusionTarget.SOURCE_CAMERA,
+                                          FusionTarget.SOURCE_CAMERA_LIDAR),
+                 what='camera observation before lidar')
+            time.sleep(.03)
+            emit_lidar()
+
+        # 槽 1 是蓝方 2 号机器人；己方为红方时它就是无线电里的敌方目标。
+        emit_vision()
+        wait(lambda: output(1) and output(1).valid
+             and output(1).source == FusionTarget.SOURCE_CAMERA_LIDAR, what='camera+lidar fused')
+        check(abs(output(1).x_m - 5.05) < .2, 'camera and lidar both update the same filter')
+        emit_radio()
+        wait(lambda: output(1) and output(1).source == FusionTarget.SOURCE_RADIO, what='radio priority')
+        check(abs(output(1).x_m - 10.) < 1e-3, 'valid radio position is used directly')
+        time.sleep(.3)
+        emit_vision()
+        wait(lambda: output(1) and output(1).source == FusionTarget.SOURCE_CAMERA_LIDAR,
+             what='radio expiry falls back to camera+lidar')
+        time.sleep(.25)
+        emit_camera()
+        wait(lambda: output(1) and output(1).source == FusionTarget.SOURCE_CAMERA,
+             what='lidar expiry falls back to camera only')
+        time.sleep(.25)
+        emit_lidar()
+        wait(lambda: output(1) and output(1).source == FusionTarget.SOURCE_LIDAR,
+             what='camera expiry can fall back to lidar only')
+        time.sleep(.25)
+        wait(lambda: output(1) and not output(1).valid, what='all sources expire')
+        emit_camera()
+        wait(lambda: output(1) and output(1).source == FusionTarget.SOURCE_CAMERA,
+             what='camera reacquire')
+        empty_camera = CameraObservationArray(); empty_camera.header.stamp = rospy.Time.now()
+        camera_pub.publish(empty_camera); time.sleep(.03)
+        camera_pub.publish(empty_camera)
+        wait(lambda: output(1) and not output(1).valid,
+             what='camera miss frames limit stops output before time timeout')
+    finally:
+        stop(fusion_node)
 
     # 参数错误应明确退出，不能带错误范围继续运行。
     rospy.set_param('/qa_invalid/map_frame','map')

@@ -1,3 +1,4 @@
+// 来源：采用标准平面恒速卡尔曼模型及 Joseph 协方差更新，以 Eigen 实现。
 #pragma once
 
 #include <Eigen/Dense>

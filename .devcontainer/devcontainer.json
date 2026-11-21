@@ -1,3 +1,4 @@
+// 来源：按 Dev Containers 配置格式连接本工程的 Noetic 编辑服务。
 {
   "name": "ET3 CA016 · ROS Noetic",
   "dockerComposeFile": "compose.yaml",

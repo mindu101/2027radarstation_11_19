@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 来源：本工程生成静态背景和移动点簇，供 RViz 展示双频链路。
 """仅在测试 master 发布合成场景，供 RViz 人工检查；不向真实驱动话题发数据。"""
 import math
 import time

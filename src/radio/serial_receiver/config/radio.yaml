@@ -1,0 +1,6 @@
+# 来源：按 radar_station_2027 帧接收流程配置本地串口、重连与诊断周期。
+device: /dev/ttyUSB0             # 建议改为当前设备的 /dev/serial/by-id/... 路径
+baud_rate: 115200                # 8 个数据位、无校验、1 个停止位
+reconnect_delay_seconds: 1.0      # 打开失败或断线后的重试间隔
+diagnostic_period_seconds: 0.5    # 串口状态发布周期
+stale_after_seconds: 1.0          # 距离最近有效帧超过此值时，状态标为超时

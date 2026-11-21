@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 来源：使用 catkin_make 的编译数据库生成本工程的 C++ 索引。
 # 只在 Noetic 容器内执行；编译数据库与头文件路径必须和编辑器所在容器一致。
 set -eo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)

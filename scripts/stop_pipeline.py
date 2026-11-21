@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 来源：按本工程命名空间、启动文件和 Master 端口识别需要停止的 roslaunch。
 """只停止当前容器内默认 radar 命名空间的本工程 roslaunch，不关闭其他工程。"""
 import os
 import signal

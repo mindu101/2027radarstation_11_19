@@ -1,3 +1,4 @@
+# 来源：按 catkin 构建约定编译和安装本包的节点或消息。
 cmake_minimum_required(VERSION 3.0.2)
 project(et3_radar_msgs)
 add_compile_options(-std=c++14 -Wall -Wextra -Wpedantic)

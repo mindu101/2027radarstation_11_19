@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!-- 来源：按 catkin package.xml 格式声明本节点或消息包的 Noetic 依赖。 -->
+<package format="2">
+  <name>et3_serial_receiver</name>
+  <version>0.1.0</version>
+  <description>Read-only serial link diagnostics and RoboMaster referee telemetry.</description>
+  <maintainer email="mindu@example.com">mindu</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <build_depend>message_generation</build_depend>
+  <exec_depend>message_runtime</exec_depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>rospy</depend>
+  <depend>diagnostic_msgs</depend>
+  <depend>et3_vision_interface</depend>
+  <depend>et3_radio_interface</depend>
+</package>

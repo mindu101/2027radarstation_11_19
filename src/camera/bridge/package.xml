@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!-- 来源：本工程 src/camera/hikrobot/package.xml 的依赖声明方式。 -->
+<package format="2">
+  <name>et3_camera_bridge</name>
+  <version>0.1.0</version>
+  <description>Read host camera state.json and publish ROS camera observations.</description>
+  <maintainer email="mindu@example.com">mindu</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>et3_vision_interface</depend>
+</package>

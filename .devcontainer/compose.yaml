@@ -1,3 +1,4 @@
+# 来源：沿用项目 Compose 服务，单独定义编辑容器。
 # 编辑器单独使用容器，关闭 VS Code 不会停止正在运行的雷达链路。
 name: et3-vscode
 services:

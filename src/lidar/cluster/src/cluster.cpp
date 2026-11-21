@@ -1,3 +1,4 @@
+// 来源：参考 T-DT lidar/cluster 与 radar_learning 的 PCL 欧式聚类，适配本工程双频检测框。
 #include <algorithm>
 #include <et3_radar/common.hpp>
 #include <et3_radar_msgs/CloudWindow.h>

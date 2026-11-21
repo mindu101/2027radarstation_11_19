@@ -1,0 +1,43 @@
+%YAML:1.0
+# 来源：radar_station/config.yml + camera.yml 的参数拆分；本工程只在宿主机运行这一份配置。
+# 所有路径默认相对仓库根目录，scripts/camera-pipeline.sh 会先 cd 到仓库根目录再启动。
+# 时间单位秒，距离单位米，角度单位度，未标明时以字段注释为准。
+---
+# 海康相机（Aravis / GenICam）采集参数。
+camera:
+   serial_number: ""            # 留空时按 index 打开；建议填写相机序列号避免多机误选
+   index: 0
+   pixel_format: ""             # 空字符串沿用相机默认格式（海康 U3V 常见为 BayerRG8）
+   bayer_conversion: "BayerBG"  # BayerBG / BayerRG / BayerGR / BayerGB，需与相机 CFA 一致
+   exposure_microseconds: 0     # 0 保持当前值，负数自动曝光，正数为固定曝光微秒
+   frame_rate_hz: 0             # 0 保持当前值，正数为目标帧率
+   gain_db: 0                   # 0 保持当前值，负数自动增益
+   wait_timeout_ms: 100         # 单帧取图超时，毫秒
+
+# 标定输入：由 scripts/camera_calibration.py 的 import 命令生成。
+# 必须包含 camera_matrix、畸变系数，以及 map 到相机的 world_rvec / world_tvec。
+calibration:
+   profile: "src/camera/calibration/data/laboratory.yaml"
+
+# YOLO 模型；默认直接使用 radar_station 已训练好的模型。
+models:
+   directory: "src/camera/pipeline/models"
+   car: "car.onnx"
+   armor: "armor.onnx"
+   car_engine: "car.engine"
+   armor_engine: "armor.engine"
+   use_engine: 1                # 1 优先使用 .engine；缺失时从 ONNX 转换（首次较慢）
+   use_car: 1
+   use_armor: 1
+   armor_batch: -6              # 负数表示动态 batch，与参考工程一致
+   tensor_width: 640
+   tensor_height: 640
+   threads: 4
+   builder_flags: 1033
+
+# 检测结果交接：容器内 src/camera/bridge 轮询 state.json。
+output:
+   directory: ".logs/camera"
+   field_width_m: 28.0          # 仅用于快照元数据，实际坐标以标定 map 为准
+   field_height_m: 15.0
+   projection_height_m: 0.0     # 检测框底边反投影的目标高度，地面目标取 0

@@ -1,0 +1,10 @@
+<!-- 来源：本工程的独立相机启动入口，与标定工具共用 laboratory.yaml。 -->
+<launch>
+  <arg name="config" default="/work/et3_ws/src/camera/calibration/config/laboratory.yaml"/>
+  <arg name="namespace" default="radar"/>
+  <group ns="$(arg namespace)">
+    <node pkg="et3_hikrobot" type="hikrobot_camera.py" name="camera" output="screen" required="true">
+      <param name="config" value="$(arg config)"/>
+    </node>
+  </group>
+</launch>
