@@ -4,7 +4,7 @@ name: et3-ca016
 services:
   et3:
     extends:
-      file: /home/mindu/radar/radar_docker/compose.dev.yaml
+      file: ${ET3_RADAR_DOCKER:-/home/mindu/radar/radar_docker}/compose.dev.yaml
       service: learner
     working_dir: /work/et3_ws
     environment:
@@ -15,8 +15,10 @@ services:
       QT_X11_NO_MITSHM: '1'
       LIBGL_ALWAYS_SOFTWARE: ${ET3_SOFTWARE_RENDERING:-1}
       XAUTHORITY: /tmp/et3.xauthority
+    group_add:
+      - "${ET3_DIALOUT_GID:-20}"   # 串口设备所属组；默认 dialout=20
     volumes:
-      - /home/mindu/ET3_CA016:/work/et3_ws
+      - ..:/work/et3_ws
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
     command: [sleep, infinity]
   camera:

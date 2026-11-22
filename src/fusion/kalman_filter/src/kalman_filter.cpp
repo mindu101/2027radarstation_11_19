@@ -267,6 +267,10 @@ void FusionNode::lidar_callback(const et3_radar_msgs::TargetStateArray::ConstPtr
         associate_lidar_track(association, observation_time, position);
 
         // 相机目标槽 -> 激光雷达轨迹的 ID 投票，对应 T-DT 的 radar_match。
+        // 同时落入距离门限的多个相机槽中，必须投给空间距离最近的那个；
+        // 不能按槽号从小到大先到先得，否则两车靠近时会受编号顺序影响。
+        int nearest_target_id = -1;
+        double nearest_distance = parameters_.lidar_camera_gate_meters;
         for (int target_id = 0; target_id < 12; ++target_id) {
             const SourceObservation& camera = targets_[target_id].camera;
             if (!camera.valid) continue;
@@ -286,10 +290,15 @@ void FusionNode::lidar_callback(const et3_radar_msgs::TargetStateArray::ConstPtr
                     found = true;
                 }
             }
-            if (found && (closest - camera.position).norm() <= parameters_.lidar_camera_gate_meters) {
-                association.target_id_votes.push_back(target_id);
-                break;  // 只投给最近的一个相机槽
+            if (!found) continue;
+            const double distance = (closest - camera.position).norm();
+            if (distance <= nearest_distance) {
+                nearest_distance = distance;
+                nearest_target_id = target_id;
             }
+        }
+        if (nearest_target_id >= 0) {
+            association.target_id_votes.push_back(nearest_target_id);
         }
         while (static_cast<int>(association.target_id_votes.size())
                > parameters_.association_history_length)

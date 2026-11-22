@@ -68,6 +68,7 @@ p_camera = R * p_map + t
 {
   "sequence": 12,
   "timestamp_ms": 1795265275029,
+  "observation_timestamp_ms": 1795265274960,
   "source": "camera",
   "width": 1440, "height": 1080,
   "calibrated": true,
@@ -79,5 +80,8 @@ p_camera = R * p_map + t
 }
 ```
 
-`position` 为 `null` 表示没有外参或反投影失败。`class_id` 由容器桥按
+`timestamp_ms` 是写快照的时间；`observation_timestamp_ms` 才是目标实际被观测到的
+帧时间。桥节点只用后者判断过期，空场时该时间不再前进。`position` 为 `null`
+表示没有外参或反投影失败。`output.projection_point` 可选 `bottom_center` 或
+`center`，用于和激光聚类选择同一个车辆参考点。`class_id` 由容器桥按
 `src/camera/bridge/config/camera_bridge.yaml` 映射到机器人编号。

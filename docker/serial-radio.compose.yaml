@@ -1,0 +1,5 @@
+# 来源：本工程把只读无线电串口映射到 Noetic 容器；仅设置 ET3_RADIO_TTY 时独立加载。
+services:
+  et3:
+    devices:
+      - "${ET3_RADIO_TTY:?设置无线电接收设备}:/dev/ttyUSB0:r"

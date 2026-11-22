@@ -22,13 +22,16 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 相机内参标定 | 已实现 | 棋盘自动拍 90 张、逐点误差、YAML 导入 |
 | 相机外参标定 | 已实现 | 参考点 PnP、SQPNP 共面点、误点检查、自动同步合并文件 |
 | 相机观测桥（宿主 → 容器） | 已实现 | 轮询 `.logs/camera/state.json`，发布 ROS 观测 |
-| 无线电只读接收 | 部分实现 | 已解析 `0x0001`、`0x0002`、`0x0201`、`0x0A01`；`0x0A02~0x0A06` 未解析 |
+| 无线电只读接收 | 已实现 | `0x0A01` 位置、`0x0A02~0x0A06` 扩展状态与密钥；裁判下行由 `referee_link` 处理 |
+| 雷达内部 KF 开关 | 已实现 | `kalman_filter.use_internal_kf`；默认 false，旧配置省略按 true |
+| 单串口独立启动 | 已实现 | 无线电/裁判口分别挂载、分别启停 |
+| 相机桥未知类别 | 已实现 | `class_id=-1` 可序列化；共有类别 254 返回未知 |
 | 相机-激光雷达-无线电融合 | 已实现 | 无线电 → 相机+激光雷达 → 仅相机/仅雷达；合成测试通过 |
 | RViz 显示 | 已实现 | 激光雷达、相机观测、融合结果标记 |
 | 裁判 `0x0305` 小地图上报 | 已实现 | 从融合结果反变换到官方赛场坐标；精确字节测试通过 |
-| 裁判主动指令 `0x0121` / `0x0297` | **未实现** | 双倍易伤、装甲加固、密码、哨兵位置都未发送 |
-| 完整裁判协议解析 | **未实现** | `0x0003/0x0104/0x0105/0x020C/0x020E/0x0301` 未接入 |
-| 比赛决策状态机 | **未实现** | 何时触发易伤、标记目标、密钥重试等都没有 |
+| 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
+| 自主决策与主动指令 | 已实现 | 易伤/密码/装甲加固决策，发送 `0x0121`、`0x0297`；伪串口回归通过 |
+| 无线电扩展状态 | 已实现 | `0x0A02~0x0A06` 解析为 `RadioState` 与密钥消息 |
 | 实场验证 | **未完成** | 外参、GICP、识别准确率、断线恢复均未在真实场地验证 |
 
 ---
@@ -57,7 +60,7 @@ src/
 │   ├── vision_interface/      # 相机观测、融合结果、MatchInfo
 │   └── radio_interface/       # T-DT 风格无线电 Position
 ├── radio/
-│   └── serial_receiver/       # 只读无线电接收 + 0x0305 上报
+│   └── serial_receiver/       # 只读无线电接收 + referee_link 裁判收发/决策
 └── fusion/
     └── kalman_filter/         # 相机-激光雷达-无线电融合
 
@@ -94,7 +97,7 @@ docker/                        # compose 与串口挂载
   → fusion: 无线电优先 → 相机+雷达 → 仅相机/仅雷达
       ├─ /radar/fusion/targets
       ├─ /radar/fusion/markers
-      └─ referee_map: 0x0305 裁判小地图上报（独立串口）
+      └─ referee_link: 裁判下行/状态/决策 + 0x0305/0x0121/0x0297（独立串口）
 ```
 
 ---
@@ -138,7 +141,7 @@ cd /home/mindu/ET3_CA016
 ./scripts/container.sh shell
 ./scripts/container.sh test
 
-./scripts/camera-pipeline.sh build|start|stop|restart|status
+./scripts/camera-pipeline.sh build|start|stop|restart|status|test
 ```
 
 两个串口：
@@ -149,9 +152,12 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...    # 裁判上报
 ./start.sh
 ```
 
-> 当前 `docker/serial.compose.yaml` 把裁判口挂成只写（`:w`）。只发 `0x0305` 够用；
-> 如果要接收 `0x0003/0x0201/0x020C/0x020E` 等裁判下行数据，需要改成 `:rw`，
-> 并移植完整的 referee link（见已知缺口）。
+> 串口挂载已拆成 `docker/serial-radio.compose.yaml`（只读无线电，`:r`）和
+> `docker/serial-referee.compose.yaml`（裁判口，`:rw`）。只设置 `ET3_RADIO_TTY`
+> 或只设置 `ET3_REFEREE_TTY` 时只加载对应文件，可以单口启动；不设置任何串口变量时，
+> `start.sh` 不会启动无线电/裁判节点，适合只有相机和激光雷达的实验室。
+> `./scripts/verify-deploy.sh` 会校验四种挂载组合和工作区路径。
+> 裁判下行解析仍未实现，但挂载与打开方式已为后续接收预留。
 
 ---
 
@@ -237,7 +243,13 @@ rostopic echo /radar/localization/gicp_aligned
 | `/radar/radio/status` | 无线电链路诊断 |
 | `/radar/fusion/targets` | 12 槽融合结果（位置、速度、来源、观测龄） |
 | `/radar/fusion/markers` | 融合结果 RViz 标记 |
-| `/radar/referee_map/markers` | 官方赛场坐标显示 |
+| `/radar/referee_link/state` | 比赛状态汇总（血量、易伤、密钥、标记、飞镖等） |
+| `/radar/referee_link/status` | 裁判链路诊断与未支持命令记录 |
+| `/radar/referee_link/markers` | 官方赛场坐标显示 |
+| `/radar/referee_link/interaction` | 收到 `0x0301` 机器人交互 |
+| `/radar/referee_link/armor_fortify_request` | 请求装甲加固（counter + 中心点） |
+| `/radar/radio/state` | 无线电 `0x0A02~0x0A05` 扩展状态 |
+| `/radar/radio/password` | 无线电 `0x0A06` 密钥 |
 
 ---
 
@@ -251,8 +263,8 @@ rostopic echo /radar/localization/gicp_aligned
 | `src/camera/bridge/config/camera_bridge.yaml` | `state.json` 路径、类别映射、超时 |
 | `src/fusion/kalman_filter/config/fusion.yaml` | 来源超时、漏检帧数、融合门限、场地到 map 变换 |
 | `src/radio/serial_receiver/config/radio.yaml` | 只读无线电设备、波特率、重连、诊断 |
-| `src/radio/serial_receiver/config/referee_map.yaml` | 裁判上报设备、`0x0305` 场地变换与周期 |
-| `docker/compose.yaml`、`docker/serial.compose.yaml` | 容器与串口挂载 |
+| `src/radio/serial_receiver/config/referee_map.yaml` | `referee_link` 裁判设备、场地变换、上报周期与决策阈值 |
+| `docker/compose.yaml`、`docker/serial-radio.compose.yaml`、`docker/serial-referee.compose.yaml` | 容器与独立串口挂载 |
 
 所有时间参数单位为秒，距离单位为米，角度单位为度；YAML 中有逐项注释。
 
@@ -272,10 +284,19 @@ rostopic echo /radar/localization/gicp_aligned
 - 雷达背景、前景、聚类、双频去重、确认、漏检保持与超时；
 - 固定/外部雷达外参；
 - GICP 自动定位（合成场地点云恢复 `T_map_lidar`）；
-- 无线电帧拆包、CRC、`0x0201` 己方颜色、`0x0A01` 六槽映射；
+- 无线电帧拆包、CRC、`0x0201` 蓝/红双方颜色、`0x0A01` 六槽映射；
+- 相机桥空场冷启动、四格阵营映射、共有类别 254、`class_id=-1` 混合帧、观测时间戳过期；
+- 实机海康空场运行：`state.json` 持续更新、观测时间保持 0、桥连续发布空数组；
+- 双频确认在 KF 开启/关闭/省略三种配置下都只确认一条轨迹；
+- 融合跨源投票选择空间最近的相机槽；
+- 雷达内部 KF 开启/关闭两种模式都能确认并发布轨迹；
 - 相机桥类别映射与快照超时；
 - 融合优先级、来源超时、连续漏检帧数；
-- 融合结果 `0x0305` 精确字节上报。
+- 融合结果 `0x0305` 精确字节上报；
+- 裁判下行 `0x0003/0x0105/0x020C/0x020E` 汇总到 `RefereeState`；
+- 计时易伤触发后发送 `0x0121`，`0x0A06` 密钥与装甲加固请求进入后续 `0x0121`；
+- `0x0297` 向哨兵发送对方位置；
+- 无线电 `0x0A02~0x0A06` 状态与密钥。
 
 标定测试覆盖：
 
@@ -297,37 +318,22 @@ rostopic echo /radar/localization/gicp_aligned
 
 ## 9. 已知缺口与未完成项
 
-对照 `radar_station_2027/messenger.cpp`，尚未移植：
+对照 `radar_station_2027/messenger.cpp`，本轮已实现：
 
-1. **裁判下行解析**
-   - `0x0003` 机器人血量
-   - `0x0104` 裁判警告
-   - `0x0105` 飞镖状态
-   - `0x020C` 雷达标记进度
-   - `0x020E` 双倍易伤 / 密钥 / 装甲加固状态
-   - `0x0301` 其他机器人交互（`0x0279` 哨兵位置）
-2. **主动发送**
-   - `0x0301 / 0x0121`：双倍易伤、密码、装甲加固
-   - `0x0297`：向己方哨兵发送对方位置
-   - 无线电短帧 `rf_tx_frame`
-3. **决策逻辑**
-   - 倒计时/血量/飞镖触发的双倍易伤计数
-   - 密钥猜测、重试、随机密码
-   - 装甲加固指令与中心点
-4. **无线电完整解析**
-   - `0x0A02` 血量、`0x0A03` 弹量、`0x0A04` 队伍经济、`0x0A05` 增益、`0x0A06` 密钥
-5. **工程化**
-   - 裁判口目前只写，需改 `:rw` 才能收下行
-   - 比赛数据录制/回放
-   - 看门狗、自动重连策略
-   - 操作面板（当前仅 RViz）
+- 裁判下行 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`；
+- `RefereeState` 比赛状态汇总与链路诊断；
+- 计时/血量/飞镖触发的易伤计数、密钥重试、装甲加固请求；
+- `0x0121` 自主决策、`0x0297` 哨兵位置、`0x0305` 小地图；
+- 无线电 `0x0A02~0x0A06` 与密钥消息。
 
-如果目标是“能上场”，建议按以下顺序补：
+仍未完成/待验证：
 
-1. 裁判下行全量解析 + `RefereeState`；
-2. `0x0121` / `0x0297` 发送与密码/装甲加固；
-3. 比赛决策状态机；
-4. 实场标定、满负载压测、断线恢复。
+1. **无线电短帧 `rf_tx_frame`**：无线电口按规定只读，本节点不发送；如后续硬件允许写，需要单独通道。
+2. **真实裁判设备**：伪串口回归通过，真实裁判系统的联通性、字节时序和比赛结果未验证。
+3. **非空真实融合**：实验室没有测试车，带身份和位置真值的融合、移出/再出现仍待验。
+4. **实场标定与 GICP**：当前外参仍是模拟值，`RM2026.pcd` 需与真实场地核对。
+5. **工程化**：原始数据录制/回放、看门狗、TensorRT 不兼容引擎恢复、操作面板。
+6. **T-DT 差异项**：完整 `MatchInfo`、`RadarWarn/Radar2Sentry`、按区域投影高度、数字分类器等，按实际需要选做。
 
 ---
 

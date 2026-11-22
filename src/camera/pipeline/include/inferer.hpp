@@ -5,6 +5,7 @@
 #include <map>
 #include <utility>
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <tuple>
 #include <deque>
@@ -29,12 +30,17 @@ namespace rm
     class inferer
     {
         std::deque<std::future<trtyolo::DetectRes>> thread_pool;
+        std::deque<cv::Mat> thread_images;              // 与 thread_pool 一一对应的输入图
+        std::deque<int64_t> thread_timestamps_ms;       // 与 thread_pool 一一对应的采集时间
+        cv::Mat track_image;                            // 当前结果对应的输入图，用于装甲板裁剪
+        bool result_ready_ = false;
+        int64_t result_timestamp_ms_ = 0;
         std::vector<std::unique_ptr<trtyolo::DetectModel>> car_model_pool;
         std::vector<std::unique_ptr<trtyolo::DetectModel>>::iterator car_it;
         std::unique_ptr<trtyolo::DetectModel> car_model;
         std::unique_ptr<trtyolo::DetectModel> armor_model;
         std::unique_ptr<BYTETracker> tracker;
-        cv::Mat tmp_img; //Sometimes img may be empty, so use the old one instead
+
         std::map<int, std::pair<uint8_t,float>> armor_infer(const std::vector<cv::Mat>& armors, const std::vector<int>& ids, float fps);
         static void deduplicate(std::map<int,std::pair<uint8_t,float>>& tracking, const std::vector<trtyolo::DetectRes>& result, const std::vector<int>& labels, float fps=0);
     public:
@@ -47,7 +53,10 @@ namespace rm
         inferer& operator=(const inferer&)=delete;
         inferer(inferer&&)=default;
         inferer& operator=(inferer&&)=default;
-        trtyolo::DetectRes infer(const cv::Mat& img);
+        // timestamp_ms 是输入帧的采集时间；0 表示使用当前系统时间。
+        trtyolo::DetectRes infer(const cv::Mat& img, int64_t timestamp_ms = 0);
+        bool result_ready() const { return result_ready_; }
+        int64_t result_timestamp_ms() const { return result_timestamp_ms_; }
         std::pair<const std::vector<STrack>, const std::map<int, std::pair<uint8_t, float>>> track(const trtyolo::DetectRes& inferred, std::chrono::milliseconds delay);
     };
 }

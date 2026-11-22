@@ -3,22 +3,31 @@
 # 实机一键启动。复用原驱动；所有 ROS 命令、编译与检查仍在 Noetic 容器内执行。
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-RADAR_ROOT=/home/mindu/radar/radar_docker
+RADAR_ROOT=${ET3_RADAR_DOCKER:-/home/mindu/radar/radar_docker}
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export ET3_ROS_MASTER_URI=http://127.0.0.1:11321
 ET3=(docker compose -f "$ROOT/docker/compose.yaml")
-if [[ -n "${ET3_RADIO_TTY:-}" || -n "${ET3_REFEREE_TTY:-}" ]]; then
-  if [[ "${ET3_RADIO_TTY:-}" -ef "${ET3_REFEREE_TTY:-}" ]]; then
-    echo '无线电接收与裁判上报需要两个不同的串口。' >&2
-    exit 2
-  fi
-  ET3+=(-f "$ROOT/docker/serial.compose.yaml")
+# 接收口和上报口可以独立挂载；只有两者都设置时才检查是否指向同一设备。
+if [[ -n "${ET3_RADIO_TTY:-}" && -n "${ET3_REFEREE_TTY:-}"       && "${ET3_RADIO_TTY}" -ef "${ET3_REFEREE_TTY}" ]]; then
+  echo '无线电接收与裁判上报需要两个不同的串口。' >&2
+  exit 2
+fi
+if [[ -n "${ET3_RADIO_TTY:-}" ]]; then
+  ET3+=(-f "$ROOT/docker/serial-radio.compose.yaml")
+fi
+if [[ -n "${ET3_REFEREE_TTY:-}" ]]; then
+  ET3+=(-f "$ROOT/docker/serial-referee.compose.yaml")
 fi
 DRIVER=(docker compose --project-directory "$RADAR_ROOT" -f "$RADAR_ROOT/compose.yaml")
 action=start
 rviz=true
 use_camera=true
 build=true
+# 无串口实验室：不设置任何 TTY 变量时，不启动无线电/裁判节点。
+radio_receiver=false
+referee_report=false
+if [[ -n "${ET3_RADIO_TTY:-}" ]]; then radio_receiver=true; fi
+if [[ -n "${ET3_REFEREE_TTY:-}" ]]; then referee_report=true; fi
 for arg in "$@"; do
   case "$arg" in
     start|restart|stop|status) action=$arg ;;
@@ -145,8 +154,9 @@ echo '[3/4] 启动处理链路；按 YAML 配置采集背景，请保持目标�
   source /opt/ros/noetic/setup.bash
   source /work/et3_ws/devel/setup.bash
   exec roslaunch --port=11321 et3_localization radar.launch "rviz:=$1" \
+    "radio_receiver:=$2" "referee_report:=$3" \
     > /work/et3_ws/.logs/live/launch.log 2>&1
-' et3-launch "$rviz"
+' et3-launch "$rviz" "$radio_receiver" "$referee_report"
 echo '[4/4] 等待背景固定、双频前景与跟踪输出……'
 if ! run_ros timeout --signal=INT 45s python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 30; then
   tail -60 "$ROOT/.logs/live/launch.log"
@@ -156,6 +166,11 @@ fi
 if [[ "$use_camera" == true ]]; then
   # 相机检测在宿主机运行：容器里没有 OpenCV/CUDA/TensorRT，桥节点在容器内读取结果文件。
   "$ROOT/scripts/camera-pipeline.sh" start
+  echo '[camera] 检查容器相机桥是否发布观测……'
+  if ! run_ros timeout --signal=INT 10s rostopic echo -n1 /radar/camera/observations >/dev/null; then
+    echo '相机检测已启动，但 /radar/camera/observations 没有消息；检查 camera_bridge 日志。' >&2
+    exit 1
+  fi
 fi
 echo "启动成功。日志：$ROOT/.logs/live/launch.log"
 echo "停止处理：$ROOT/start.sh stop；重新采集背景：$ROOT/start.sh restart --no-build"

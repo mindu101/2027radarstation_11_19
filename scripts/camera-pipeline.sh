@@ -42,17 +42,65 @@ start() {
     echo "[camera] 警告：尚未导入标定文件，检测框能发布但 map 坐标无效。"
     echo "[camera] 先运行 ./scripts/camera_calibration.py import"
   fi
+  local previous_sequence
+  previous_sequence=$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("sequence", -1))
+except Exception:
+    print(-1)' "$log_dir/state.json" 2>/dev/null || echo -1)
+  local start_epoch log_offset
+  start_epoch=$(date +%s)
+  log_offset=$(stat -c %s "$log_dir/pipeline.log" 2>/dev/null || echo 0)
   cd "$root"
-  nohup "$binary" "$config" >>"$log_dir/pipeline.log" 2>&1 &
-  echo $! >"$pid_file"
-  sleep 1
-  if ! kill -0 "$(cat "$pid_file")" 2>/dev/null; then
-    echo "[camera] 启动失败，日志末尾：" >&2
+  # 在独立会话中启动：关闭启动脚本的锁 FD（9），避免相机进程一直占着 flock；
+  # 同时脱离当前终端/进程组，启动脚本退出后相机继续运行。
+  # bash 先写入自己的 PID 再 exec，确保 pid 文件指向真正的相机进程。
+  setsid bash -c 'echo $$ >"$1"; exec "$2" "$3"' _ "$pid_file" "$binary" "$config" \
+    >>"$log_dir/pipeline.log" 2>&1 < /dev/null 9>&- &
+  local pid
+  for _ in $(seq 1 50); do
+    [[ -s "$pid_file" ]] && break
+    sleep .1
+  done
+  pid=$(cat "$pid_file" 2>/dev/null || true)
+  if [[ -z "$pid" ]]; then
+    echo "[camera] 启动器没有写出 PID，日志末尾：" >&2
     tail -20 "$log_dir/pipeline.log" >&2
     rm -f "$pid_file"
     exit 1
   fi
-  echo "[camera] 已启动 PID $(cat "$pid_file")，日志 $log_dir/pipeline.log"
+  # 进程存活不等于相机已经出图：设备未打开时程序会一直重试。
+  # 必须等到本次启动之后写出新的 state.json（序号变化）才算就绪。
+  local ready_timeout="${ET3_CAMERA_READY_TIMEOUT:-45}"
+  local attempt sequence mtime
+  for ((attempt = 1; attempt <= ready_timeout; ++attempt)); do
+    sleep 1
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "[camera] 进程已退出，本次启动日志末尾：" >&2
+      tail -c +$((log_offset + 1)) "$log_dir/pipeline.log" | tail -20 >&2
+      rm -f "$pid_file"
+      exit 1
+    fi
+    if [[ -f "$log_dir/state.json" ]]; then
+      mtime=$(stat -c %Y "$log_dir/state.json")
+      sequence=$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("sequence", -1))
+except Exception:
+    print(-1)' "$log_dir/state.json" 2>/dev/null || echo -1)
+      if (( mtime >= start_epoch )) && [[ "$sequence" != "$previous_sequence" ]]; then
+        echo "[camera] 已就绪 PID $pid，state.json 序号 $sequence，日志 $log_dir/pipeline.log"
+        return 0
+      fi
+    fi
+  done
+  echo "[camera] ${ready_timeout}s 内没有收到新快照，停止相机进程。本次启动日志末尾：" >&2
+  tail -c +$((log_offset + 1)) "$log_dir/pipeline.log" | tail -20 >&2
+  kill -INT "$pid" 2>/dev/null || true
+  sleep 1
+  kill -KILL "$pid" 2>/dev/null || true
+  rm -f "$pid_file"
+  exit 1
 }
 
 stop() {
@@ -89,5 +137,9 @@ case "${1:-start}" in
   stop) stop ;;
   restart) stop; start ;;
   status) status ;;
-  *) echo "用法：$0 {build|start|stop|restart|status}" >&2; exit 2 ;;
+  test)
+    if needs_build; then build; fi
+    exec "$build_dir/et3_bytetrack_regression"
+    ;;
+  *) echo "用法：$0 {build|start|stop|restart|status|test}" >&2; exit 2 ;;
 esac

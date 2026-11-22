@@ -6,6 +6,7 @@ import math
 import os
 import signal
 import select
+import struct
 import tempfile
 import subprocess
 import time
@@ -70,7 +71,10 @@ try:
     from std_msgs.msg import Header, Bool
     from diagnostic_msgs.msg import DiagnosticArray
     from et3_radio_interface.msg import Position
-    from et3_serial_receiver.msg import MatchResult, MatchStatus
+    from et3_serial_receiver import referee_protocol as referee_proto
+    from et3_serial_receiver.msg import (ArmorFortify, MatchResult, MatchStatus,
+                                         RadioPassword, RadioState, RefereeState,
+                                         RobotInteraction)
     from et3_vision_interface.msg import (CameraObservation, CameraObservationArray,
                                           FusionTarget, FusionTargetArray, MatchInfo)
     from geometry_msgs.msg import TransformStamped
@@ -437,32 +441,38 @@ try:
                      for slot in range(6) if position.x_cm[slot] or position.y_cm[slot]}
             check(slots == {0: (100, 200), 2: (300, 400), 3: (500, 600), 5: (700, 800)},
                   '0x0A01 maps wire order 1/3/4/7 into T-DT six-slot enemy array')
-            # 0x0201 帧由 radar_station_2027/tools/rm2027_protocol.py 生成，robot_id=101 即红方。
-            robot_status = bytes.fromhex('a5 12 00 07 7c 01 02 65 11 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 73 fb')
-            os.write(terminal, robot_status)
+            # 0x0201 帧由 radar_station_2027/tools/rm2027_protocol.py 生成。
+            # 参考实现：robot_id=109 是蓝方，robot_id=9 是红方。
+            blue_status = bytes.fromhex('a5 11 00 07 b6 01 02 6d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 87 76')
+            os.write(terminal, blue_status)
+            wait(lambda: match_infos and match_infos[-1].self_color == 0,
+                  what='robot id >=100 publishes blue self colour')
+            check(match_infos[-1].self_color == 0, 'robot id 109 maps to blue')
+            red_status = bytes.fromhex('a5 11 00 08 98 01 02 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e3 19')
+            os.write(terminal, red_status)
             wait(lambda: match_infos and match_infos[-1].self_color == 2,
-                  what='robot status publishes self colour')
+                  what='robot id <100 publishes red self colour')
+            check(match_infos[-1].self_color == 2, 'robot id 9 maps to red')
             referee_terminal, referee_slave = os.openpty()
             rospy.set_param('/qa_referee', {
                 'device': os.ttyname(referee_slave), 'baud_rate': 115200,
                 'field_frame': 'referee_field', 'position_timeout_seconds': .4,
                 'report_period_seconds': .05, 'reconnect_delay_seconds': .05,
+                'command_period_seconds': .05, 'sentry_period_seconds': .05,
+                'state_period_seconds': .05, 'sentry_position_timeout_seconds': 2.0,
                 'default_self_color': 2, 'mirror_when_self_blue': True,
                 'field_length_m': 28., 'field_width_m': 15.,
                 'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+                'enable_decisions': False, 'enable_sentry_positions': False,
             })
             map_markers = watch('/qa_referee/markers', MarkerArray)
-            map_node = start(['rosrun', 'et3_serial_receiver', 'referee_map.py',
-                              '__name:=qa_referee', 'fusion/targets:=/qa_referee/targets',
-                              'radio/match_info:=/qa_referee/match_info'],
-                             'referee_map')
+            map_node = start(['rosrun', 'et3_serial_receiver', 'referee_link.py',
+                              '__name:=qa_referee', 'fusion/targets:=/qa_referee/targets'],
+                             'referee_link')
             referee_targets = rospy.Publisher('/qa_referee/targets', FusionTargetArray, queue_size=1)
-            referee_match = rospy.Publisher('/qa_referee/match_info', MatchInfo, queue_size=1)
             try:
                 wait(lambda: map_markers, what='local referee map')
                 wait(lambda: referee_targets.get_num_connections() > 0, what='referee fusion subscriber')
-                info = MatchInfo(); info.self_color = 2; info.match_time = 0
-                referee_match.publish(info)
                 fused = FusionTargetArray()
                 fused.header.stamp = rospy.Time.now()
                 fused.header.frame_id = 'map'
@@ -475,7 +485,6 @@ try:
                     target.valid = True
                     fused.targets.append(target)
                 for _ in range(4):
-                    referee_match.publish(info)
                     referee_targets.publish(fused)
                     time.sleep(.05)
                 wait(lambda: any(m.action == 0 for m in map_markers[-1].markers), what='field markers')
@@ -506,36 +515,318 @@ try:
             os.close(terminal)
             stop(receiver)
 
+    # 裁判下行、比赛状态汇总与自主决策（伪串口）。
+    with tempfile.TemporaryDirectory() as temporary:
+        radio_terminal, radio_slave = os.openpty()
+        referee_terminal, referee_slave = os.openpty()
+        rospy.set_param('/qa_decision_radio/receiver', {
+            'device': os.ttyname(radio_slave), 'baud_rate': 115200,
+            'reconnect_delay_seconds': .05, 'diagnostic_period_seconds': .05,
+            'stale_after_seconds': .5,
+        })
+        radio_state = watch('/qa_decision_radio/receiver/state', RadioState)
+        radio_password = watch('/qa_decision_radio/receiver/password', RadioPassword)
+        radio_link_status = watch('/qa_decision_radio/receiver/status', DiagnosticArray)
+        radio_node = start(['rosrun', 'et3_serial_receiver', 'serial_receiver.py',
+                            '__ns:=/qa_decision_radio', '__name:=receiver'], 'decision_radio')
+        rospy.set_param('/qa_decisions/referee_link', {
+            'device': os.ttyname(referee_slave), 'baud_rate': 115200,
+            'field_frame': 'referee_field', 'position_timeout_seconds': .4,
+            'report_period_seconds': .05, 'command_period_seconds': .05,
+            'sentry_period_seconds': .05, 'state_period_seconds': .05,
+            'sentry_position_timeout_seconds': 2.0, 'reconnect_delay_seconds': .05,
+            'default_self_color': 2, 'mirror_when_self_blue': True,
+            'field_length_m': 28., 'field_width_m': 15.,
+            'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+            'enable_decisions': True, 'enable_sentry_positions': True,
+            'double_vulnerability_timer_seconds': [300., 180.],
+            'double_vulnerability_outpost_hp': 1000.,
+            'double_vulnerability_base_hp': 5000.,
+            'dart_trigger_enabled': True,
+        })
+        referee_state = watch('/qa_decisions/referee_link/state', RefereeState)
+        referee_node = start(['rosrun', 'et3_serial_receiver', 'referee_link.py',
+                              '__ns:=/qa_decisions', '__name:=referee_link',
+                              'fusion/targets:=/qa_decisions/targets',
+                              'radio/password:=/qa_decision_radio/receiver/password'],
+                             'decision_referee')
+        armor_publisher = rospy.Publisher(
+            '/qa_decisions/referee_link/armor_fortify_request', ArmorFortify,
+            queue_size=1)
+        fusion_publisher = rospy.Publisher('/qa_decisions/targets', FusionTargetArray,
+                                           queue_size=1)
+        sequence = [0]
+
+        def send_to(terminal, command, payload):
+            sequence[0] = (sequence[0] + 1) % 256
+            os.write(terminal, referee_proto.encode_frame(command, payload, sequence[0]))
+
+        def read_command(terminal, command, timeout=3.0, predicate=None):
+            buffer = bytearray()
+            end = time.time() + timeout
+            while time.time() < end:
+                ready = select.select([terminal], [], [], max(0., end - time.time()))[0]
+                if not ready:
+                    break
+                buffer.extend(os.read(terminal, 4096))
+                while True:
+                    start = buffer.find(b'\xa5')
+                    if start < 0:
+                        buffer.clear()
+                        break
+                    if len(buffer) < 5:
+                        break
+                    length = int.from_bytes(buffer[1:3], 'little')
+                    total = 9 + length
+                    if len(buffer) < total:
+                        break
+                    frame = bytes(buffer[:total])
+                    del buffer[:total]
+                    decoded = referee_proto.decode_frame(frame)
+                    if decoded and decoded[0] == command:
+                        if predicate is None or predicate(decoded[1]):
+                            return decoded[1]
+            return None
+
+        try:
+            wait(lambda: referee_state, what='referee state publisher')
+            wait(lambda: radio_link_status, what='decision radio link online')
+            time.sleep(.2)
+            # 无线电扩展状态 0x0A02~0x0A06
+            send_to(radio_terminal, referee_proto.RADIO_HP,
+                    struct.pack('<6H', 100, 0, 200, 300, 0, 400))
+            send_to(radio_terminal, referee_proto.RADIO_AMMO,
+                    struct.pack('<5H', 1, 2, 3, 4, 5))
+            send_to(radio_terminal, referee_proto.RADIO_TEAM_STATUS,
+                    struct.pack('<HHII', 10, 20, 0x1234, 0x5678))
+            send_to(radio_terminal, referee_proto.RADIO_BUFFS, bytes(range(47)))
+            send_to(radio_terminal, referee_proto.RADIO_PASSWORD, b'ABCDEF')
+            wait(lambda: radio_state and radio_state[-1].password_received
+                 and list(radio_state[-1].hp) == [100, 0, 200, 300, 0, 400],
+                 what='radio extended state')
+            state = radio_state[-1]
+            check((list(state.ammo) == [1, 2, 3, 4, 5]
+                   and state.remaining_coins == 10 and state.total_coins == 20
+                   and state.active_buffs == 0x1234
+                   and state.terrain_and_control == 0x5678
+                   and list(state.buff_data) == list(range(47))
+                   and bytes(state.password) == b'ABCDEF'),
+                  '0x0A02-0x0A06 populate radio state and password')
+            check(radio_password and bytes(radio_password[-1].password) == b'ABCDEF',
+                  '0x0A06 publishes password')
+
+            # 裁判下行：身份、比赛状态、血量、飞镖、标记、雷达状态。
+            send_to(referee_terminal, referee_proto.ROBOT_STATUS,
+                    struct.pack('<BBHHHHHfB', 9, 3, 400, 500, 10, 100, 80, 15., 0))
+            send_to(referee_terminal, referee_proto.GAME_STATUS,
+                    struct.pack('<BHQ', (4 << 4) | 1, 299, 0))
+            send_to(referee_terminal, referee_proto.GAME_ROBOT_HP,
+                    struct.pack('<HHHHhHHHHHHH', 100, 0, 200, 300, 0, 400,
+                                500, 4000, 900, 4500, 10, 20))
+            send_to(referee_terminal, referee_proto.DART_INFO,
+                    struct.pack('<BH', 60, 1 | (1 << 3) | (2 << 6)))
+            send_to(referee_terminal, referee_proto.RADAR_MARK, struct.pack('<H', 42))
+            send_to(referee_terminal, referee_proto.RADAR_INFO,
+                    bytes([1 | (1 << 3), 0]) + struct.pack('<HHH', 0, 0, 0))
+            wait(lambda: referee_state and referee_state[-1].game_progress == 4
+                 and referee_state[-1].mark_progress == 42
+                 and referee_state[-1].vulnerability == 1
+                 and referee_state[-1].ally_outpost_hp == 500,
+                 what='referee downlink state')
+            state = referee_state[-1]
+            check((state.self_color == 2 and state.robot_level == 3
+                   and state.robot_current_hp == 400 and state.robot_maximum_hp == 500
+                   and abs(state.bullet_speed_limit - 15.) < 1e-4
+                   and state.ally_base_hp == 4000
+                   and state.enemy_base_hp == 4500 and state.damage_difference == 0
+                   and state.dart_target == 2 and state.dart_count == 1
+                   and state.double_vulnerability_triggered == 2),
+                  '0x0201/0x0003/0x0105/0x020C/0x020E summarized into RefereeState')
+
+            # 0x0121：计时触发 + 雷达状态 -> radar_cmd=1
+            payload = read_command(
+                referee_terminal, referee_proto.ROBOT_INTERACTION,
+                predicate=lambda data: data[:2] == struct.pack('<H', 0x0121)
+                and data[6] == 1)
+            check(payload is not None, '0x0121 radar command sent with radar_cmd=1')
+
+            # 0x0A06 密码 -> 下一帧 0x0121 password_cmd=2
+            send_to(radio_terminal, referee_proto.RADIO_PASSWORD, b'ABCDEF')
+            wait(lambda: radio_password and bytes(radio_password[-1].password) == b'ABCDEF',
+                 what='password for decision node')
+            time.sleep(.1)
+            payload = read_command(
+                referee_terminal, referee_proto.ROBOT_INTERACTION,
+                predicate=lambda data: data[:2] == struct.pack('<H', 0x0121)
+                and data[7] == 2 and data[8:14] == b'ABCDEF')
+            check(payload is not None, '0x0121 sends guessed password after 0x0A06')
+
+            # 装甲加固请求 -> 0x0121 armor_fortify_cmd / 中心点
+            request = ArmorFortify()
+            request.header.stamp = rospy.Time.now()
+            request.enabled = True
+            request.counter = 5
+            request.center_x_cm = 100
+            request.center_y_cm = 200
+            wait(lambda: armor_publisher.get_num_connections() > 0,
+                 what='armor fortify subscriber')
+            armor_publisher.publish(request)
+            payload = read_command(
+                referee_terminal, referee_proto.ROBOT_INTERACTION,
+                predicate=lambda data: data[:2] == struct.pack('<H', 0x0121)
+                and data[14] == 5
+                and struct.unpack_from('<HH', data, 15) == (100, 200))
+            check(payload is not None, '0x0121 carries armor fortify command and center')
+
+            # 0x0297：把对方位置发给己方哨兵
+            fused = FusionTargetArray()
+            fused.header.stamp = rospy.Time.now()
+            for target_id, (x, y) in {0: (1., 2.), 2: (3., 4.)}.items():
+                target = FusionTarget()
+                target.target_id = target_id
+                target.x_m, target.y_m = x, y
+                target.observation_age_seconds = 0.
+                target.source = FusionTarget.SOURCE_CAMERA_LIDAR
+                target.valid = True
+                fused.targets.append(target)
+            wait(lambda: fusion_publisher.get_num_connections() > 0,
+                 what='referee fusion subscriber')
+            fusion_publisher.publish(fused)
+            payload = read_command(
+                referee_terminal, referee_proto.ROBOT_INTERACTION,
+                predicate=lambda data: data[:2] == struct.pack('<H', 0x0297))
+            check(payload is not None, '0x0297 sentry interaction is emitted')
+            positions = struct.unpack_from('<12f', payload, 6)
+            check(abs(positions[0] - 1.) < 1e-3 and abs(positions[1] - 2.) < 1e-3
+                  and abs(positions[4] - 3.) < 1e-3 and abs(positions[5] - 4.) < 1e-3,
+                  '0x0297 carries opponent field positions in metres')
+
+            # 新一局 / 非比赛阶段应清零本地易伤决策计数。
+            send_to(referee_terminal, referee_proto.GAME_STATUS,
+                    struct.pack('<BHQ', (3 << 4) | 1, 0, 0))
+            wait(lambda: referee_state and referee_state[-1].game_progress == 3
+                 and referee_state[-1].double_vulnerability_triggered == 0
+                 and referee_state[-1].double_vulnerability_sent == 0,
+                 what='new game resets decision counters')
+            check(True, 'leaving match phase resets double-vulnerability counters')
+        finally:
+            stop(referee_node)
+            stop(radio_node)
+            os.close(referee_terminal)
+            os.close(referee_slave)
+            os.close(radio_terminal)
+            os.close(radio_slave)
+
     # 相机桥：宿主 state.json -> CameraObservationArray，类别映射与快照超时。
     with tempfile.TemporaryDirectory() as temporary:
         state_path = Path(temporary) / 'state.json'
         rospy.set_param('/qa_camera_bridge/camera_bridge', {
             'state_file': str(state_path), 'poll_period_seconds': .02,
-            'stale_after_seconds': .2, 'default_self_color': 2,
+            'stale_after_seconds': .2, 'default_self_color': -1,
             'robot_numbers': [1, 2, 3, 4, 5, 7],
-            'class_ids': {'blue': [0, 1, 2, 3, 5, 254], 'red': [6, 7, 8, 9, 11, 254]},
+            'class_ids': {'blue': [0, 1, 2, 3, 254, 5],
+                          'red': [6, 7, 8, 9, 254, 11]},
         })
         bridge_observations = watch('/qa_camera_bridge/camera/observations', CameraObservationArray)
+        bridge_match = rospy.Publisher('/qa_camera_bridge/match_info', MatchInfo, queue_size=1)
         bridge = start(['rosrun', 'et3_camera_bridge', 'camera_bridge.py',
                         '__ns:=/qa_camera_bridge', '__name:=camera_bridge',
                         'match_info:=/qa_camera_bridge/match_info'], 'camera_bridge')
+
+        def publish_state(sequence, targets, observation_ms=None, timestamp_ms=None):
+            snapshot = {'sequence': sequence,
+                        'timestamp_ms': int(time.time() * 1000) if timestamp_ms is None else timestamp_ms,
+                        'targets': targets}
+            if observation_ms is not None:
+                snapshot['observation_timestamp_ms'] = observation_ms
+            state_path.write_text(json.dumps(snapshot))
+
         try:
             time.sleep(.2)
-            state_path.write_text(json.dumps({
-                'sequence': 1, 'timestamp_ms': int(time.time() * 1000),
-                'targets': [{'track_id': 9, 'class_id': 7, 'confidence': .9,
-                             'class_confidence': .8, 'position': [3.0, 4.0]}]}))
+            # 空场冷启动：observation 为 0，但快照新鲜，桥必须发布空数组。
+            publish_state(0, [])
+            wait(lambda: bridge_observations and not bridge_observations[-1].observations,
+                 what='cold-start empty snapshot publishes empty array')
+            check(True, 'empty scene publishes a valid empty observation array')
+            # 己方颜色未知时，两张表各自唯一的类别仍要返回绝对阵营。
+            publish_state(1, [{'track_id': 9, 'class_id': 7, 'confidence': .9,
+                               'class_confidence': .8, 'position': [3.0, 4.0]}])
             wait(lambda: bridge_observations and bridge_observations[-1].observations,
-                 what='camera bridge observation')
+                 what='camera bridge observation with unknown self colour')
             observation = bridge_observations[-1].observations[0]
             check((observation.side, observation.robot_id, observation.x_m, observation.y_m,
                    observation.position_valid) == (2, 2, 3.0, 4.0, True),
-                  'camera class id maps to red robot 2 in map metres')
-            state_path.write_text(json.dumps({
-                'sequence': 2, 'timestamp_ms': int((time.time() - 1.0) * 1000),
-                'targets': [{'track_id': 9, 'class_id': 7, 'position': [3.0, 4.0]}]}))
+                  'unknown self colour still resolves red-only class 7')
+            publish_state(2, [{'track_id': 10, 'class_id': 1, 'position': [1.0, 2.0]}])
+            wait(lambda: bridge_observations and bridge_observations[-1].observations
+                 and bridge_observations[-1].observations[0].class_id == 1,
+                 what='blue-only class with unknown self colour')
+            observation = bridge_observations[-1].observations[0]
+            check((observation.side, observation.robot_id) == (0, 2),
+                  'unknown self colour still resolves blue-only class 1')
+
+            # 已知己方颜色后，只出现在对方表里的类别也必须保留。
+            wait(lambda: bridge_match.get_num_connections() > 0, what='bridge match info subscriber')
+            known_colour = MatchInfo(); known_colour.self_color = 2; known_colour.match_time = 0
+            for _ in range(3):
+                bridge_match.publish(known_colour); time.sleep(.03)
+            publish_state(3, [{'track_id': 10, 'class_id': 1, 'position': [1.0, 2.0]}])
+            wait(lambda: bridge_observations and bridge_observations[-1].observations
+                 and bridge_observations[-1].observations[0].class_id == 1,
+                 what='opponent class observation despite known self colour')
+            observation = bridge_observations[-1].observations[0]
+            check((observation.side, observation.robot_id) == (0, 2),
+                  'blue-only class 1 resolves to blue robot 2 when self is red')
+            publish_state(4, [{'track_id': 9, 'class_id': 7, 'position': [3.0, 4.0]}])
+            wait(lambda: bridge_observations and bridge_observations[-1].observations
+                 and bridge_observations[-1].observations[0].class_id == 7,
+                 what='own-side class with known self colour')
+            observation = bridge_observations[-1].observations[0]
+            check((observation.side, observation.robot_id) == (2, 2),
+                  'red-only class 7 resolves to red robot 2 when self is red')
+
+            # 两张表共有的 254 无法单凭类别判定阵营，应保留未知。
+            publish_state(5, [{'track_id': 11, 'class_id': 254, 'position': [1.0, 2.0]}])
+            wait(lambda: bridge_observations and bridge_observations[-1].observations
+                 and bridge_observations[-1].observations[0].class_id == 254,
+                 what='shared class observation')
+            observation = bridge_observations[-1].observations[0]
+            check((observation.side, observation.robot_id) == (-1, 0),
+                  'shared class 254 stays unknown instead of using table order')
+
+            # 同一帧的红蓝两个观测都要送达。
+            publish_state(6, [{'track_id': 12, 'class_id': 7, 'position': [1.0, 2.0]},
+                              {'track_id': 13, 'class_id': 1, 'position': [1.5, 2.5]}])
+            wait(lambda: bridge_observations and len(bridge_observations[-1].observations) == 2,
+                 what='mixed red/blue camera frame')
+            identities = sorted((int(item.side), int(item.robot_id))
+                                for item in bridge_observations[-1].observations)
+            check(identities == [(0, 2), (2, 2)],
+                  'same frame keeps both red and blue identities')
+
+            # -1 未知类别与已知类别同帧时必须都能序列化并送达。
+            publish_state(7, [{'track_id': 12, 'class_id': 7, 'position': [1.0, 2.0]},
+                              {'track_id': 13, 'class_id': -1, 'position': [1.5, 2.5]}])
+            wait(lambda: bridge_observations
+                 and len(bridge_observations[-1].observations) == 2
+                 and sorted(int(item.class_id) for item in bridge_observations[-1].observations)
+                 == [-1, 7],
+                 what='mixed known/unknown class frame')
+            observations = bridge_observations[-1].observations
+            check(sorted(int(item.class_id) for item in observations) == [-1, 7],
+                  'unknown class -1 does not break the whole observation array')
+
+            # 生产端写文件时间可以新，但观测时间过期时必须判为断流。
+            publish_state(8, [{'track_id': 9, 'class_id': 7, 'position': [3.0, 4.0]}],
+                          observation_ms=int((time.time() - 1.0) * 1000))
             wait(lambda: bridge_observations and not bridge_observations[-1].observations,
-                 what='stale camera snapshot publishes empty observation array')
+                 what='stale observation timestamp publishes empty array')
+
+            # 兼容只有 timestamp_ms 的旧快照。
+            publish_state(9, [{'track_id': 9, 'class_id': 7, 'position': [3.0, 4.0]}],
+                          timestamp_ms=int((time.time() - 1.0) * 1000))
+            wait(lambda: bridge_observations and not bridge_observations[-1].observations,
+                 what='legacy timestamp_ms fallback also expires')
         finally:
             stop(bridge)
 
@@ -724,6 +1015,171 @@ try:
                   'gicp registration recovers T_map_lidar from field cloud')
         finally:
             stop(gicp_node)
+
+    # 融合跨源身份投票：两个相机槽同时落入距离门限时，必须投给空间更近的一个。
+    rospy.set_param('/qa_fusion_vote/fusion', {
+        'publish_period_seconds': .02, 'prediction_horizon_seconds': 0.,
+        'radio_uses_latest_measurement_directly': True,
+        'radio_observation_timeout_seconds': .2, 'camera_observation_timeout_seconds': .5,
+        'lidar_observation_timeout_seconds': .5,
+        'radio_maximum_missed_frames': 2, 'camera_maximum_missed_frames': 5,
+        'lidar_maximum_missed_frames': 5,
+        'lidar_camera_time_window_seconds': .2, 'lidar_camera_gate_meters': .9,
+        'association_history_length': 20,
+        'process_noise_position': 10., 'process_noise_velocity': 100.,
+        'initial_position_variance': 1., 'initial_velocity_variance': 9.,
+        'camera_measurement_variance': 1., 'lidar_measurement_variance': .25,
+        'radio_measurement_variance': .25, 'maximum_prediction_interval_seconds': .5,
+        'default_self_color': 2, 'mirror_when_self_blue': True,
+        'field_length_m': 28., 'field_width_m': 15.,
+        'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+        'ignored_sentinel_x_cm': 2800, 'ignored_sentinel_y_cm': 1500,
+        'robot_numbers': [1, 2, 3, 4, 5, 7],
+    })
+    vote_output = watch('/qa_fusion_vote/fusion/targets', FusionTargetArray)
+    vote_camera = rospy.Publisher('/qa_fusion_vote/camera/observations', CameraObservationArray,
+                                  queue_size=2)
+    vote_lidar = rospy.Publisher('/qa_fusion_vote/tracks', TargetStateArray, queue_size=2)
+    vote_match = rospy.Publisher('/qa_fusion_vote/radio/match_info', MatchInfo, queue_size=1)
+    vote_node = start(['rosrun', 'et3_fusion', 'fusion', '__ns:=/qa_fusion_vote'], 'fusion_vote')
+    try:
+        wait(lambda: vote_camera.get_num_connections() > 0 and vote_lidar.get_num_connections() > 0
+             and vote_match.get_num_connections() > 0, what='fusion vote subscribers')
+        vote_info = MatchInfo(); vote_info.self_color = 2; vote_info.match_time = 0
+        for _ in range(3):
+            vote_match.publish(vote_info); time.sleep(.03)
+
+        def vote_target(slot):
+            for message in reversed(vote_output):
+                for item in message.targets:
+                    if item.target_id == slot:
+                        return item
+            return None
+
+        camera_array = CameraObservationArray()
+        camera_array.header.stamp = rospy.Time.now(); camera_array.header.frame_id = 'map'
+        for robot_id, x in ((2, 5.0), (4, 5.6)):
+            observation = CameraObservation()
+            observation.header.stamp = camera_array.header.stamp
+            observation.side = 0; observation.robot_id = robot_id; observation.class_id = 1
+            observation.x_m = x; observation.y_m = 0.; observation.confidence = .9
+            observation.position_valid = True
+            camera_array.observations.append(observation)
+        vote_camera.publish(camera_array)
+        wait(lambda: vote_target(1) and vote_target(3) and vote_target(1).source == 3
+             and vote_target(3).source == 3, what='two camera slots observed')
+        lidar_array = TargetStateArray()
+        lidar_array.header.stamp = rospy.Time.now(); lidar_array.header.frame_id = 'map'
+        lidar_track = TargetState(); lidar_track.id = 77
+        lidar_track.position.x = 5.5; lidar_track.position.y = 0.; lidar_track.position.z = 0.
+        lidar_track.last_seen = lidar_array.header.stamp; lidar_track.last_source = 1
+        lidar_track.predicted = False
+        lidar_array.targets.append(lidar_track)
+        vote_lidar.publish(lidar_array)
+        wait(lambda: vote_target(3) and vote_target(3).source == 2,
+             what='lidar votes for nearest camera slot')
+        check(vote_target(1).source != 2,
+              'nearer camera slot wins regardless of slot number order')
+    finally:
+        stop(vote_node)
+
+    # 雷达内部 KF 开关：true/false 都必须能启动、确认并发布轨迹。
+    def run_tracker_test(namespace, use_internal_kf):
+        rospy.set_param('/' + namespace + '/map_frame', 'map')
+        rospy.set_param('/' + namespace + '/kalman_filter', {
+            'use_internal_kf': use_internal_kf, 'min_confirm_hits': 1,
+            'maximum_missed_frames': 2, 'reorder_delay': .02, 'publish_hz': 20,
+        })
+        tracks = watch('/' + namespace + '/tracks', TargetStateArray)
+        node = start(['rosrun', 'et3_kalman', 'kalman_filter_node',
+                      '__ns:=/' + namespace, '__name:=kalman_filter'], 'kf_' + namespace)
+        publisher = rospy.Publisher('/' + namespace + '/detections/high', DetectionArray,
+                                    queue_size=2)
+        try:
+            wait(lambda: publisher.get_num_connections() > 0,
+                 what='tracker subscriber ' + namespace)
+            for index in range(3):
+                stamp = rospy.Time.now()
+                message = DetectionArray()
+                message.header.stamp = stamp; message.header.frame_id = 'map'
+                message.window_start = stamp - rospy.Duration(.1)
+                message.frame_count = 1; message.source = DetectionArray.HIGH
+                detection = Detection()
+                detection.position.x = 1. + .05 * index
+                detection.position.y = 0.; detection.position.z = 0.
+                detection.size.x = .5; detection.size.y = .5; detection.size.z = 1.
+                detection.point_count = 10; detection.latest_stamp = stamp
+                message.detections.append(detection)
+                publisher.publish(message)
+                time.sleep(.12)
+            wait(lambda: tracks, what='tracker output ' + namespace)
+            check(bool(tracks), 'internal KF ' + ('on' if use_internal_kf else 'off')
+                  + ' publishes tracks')
+        finally:
+            stop(node)
+
+    run_tracker_test('qa_kf_true', True)
+    run_tracker_test('qa_kf_false', False)
+
+    # 双频确认回归：两次低频命中、一次高频、一次应被高频抑制的低频框，
+    # 窗口过去后再来一次独立低频命中。三种 KF 配置都必须只确认一条轨迹。
+    def run_dual_frequency_test(namespace, internal_kf):
+        settings = {
+            'min_confirm_hits': 3, 'reorder_delay': .02, 'publish_hz': 20,
+            'nms_distance_threshold': .7, 'nms_time_window': .1,
+            'low_confirmation_gap': 1.5, 'high_confirmation_gap': .35,
+            'low_lost_timeout': 3.0, 'high_lost_timeout': .8,
+        }
+        if internal_kf is not None:
+            settings['use_internal_kf'] = internal_kf
+        rospy.set_param('/' + namespace + '/map_frame', 'map')
+        rospy.set_param('/' + namespace + '/kalman_filter', settings)
+        tracks = watch('/' + namespace + '/tracks', TargetStateArray)
+        node = start(['rosrun', 'et3_kalman', 'kalman_filter_node',
+                      '__ns:=/' + namespace, '__name:=kalman_filter'],
+                     'dual_' + namespace)
+        high_pub = rospy.Publisher('/' + namespace + '/detections/high', DetectionArray,
+                                   queue_size=2)
+        low_pub = rospy.Publisher('/' + namespace + '/detections/low', DetectionArray,
+                                  queue_size=2)
+
+        def publish(source, x, y):
+            stamp = rospy.Time.now()
+            message = DetectionArray()
+            message.header.stamp = stamp; message.header.frame_id = 'map'
+            message.window_start = stamp - rospy.Duration(.1)
+            message.frame_count = 1; message.source = source
+            detection = Detection()
+            detection.position.x = x; detection.position.y = y; detection.position.z = 0.
+            detection.size.x = .5; detection.size.y = .5; detection.size.z = 1.
+            detection.point_count = 10; detection.latest_stamp = stamp
+            message.detections.append(detection)
+            (high_pub if source == DetectionArray.HIGH else low_pub).publish(message)
+
+        try:
+            wait(lambda: high_pub.get_num_connections() > 0
+                 and low_pub.get_num_connections() > 0,
+                 what='dual-frequency subscriber ' + namespace)
+            publish(DetectionArray.LOW, 2.0, 5.0); time.sleep(.04)
+            publish(DetectionArray.LOW, 2.05, 5.0); time.sleep(.04)
+            publish(DetectionArray.HIGH, 2.0, 5.0); time.sleep(.03)
+            # 这一帧低频框与刚才的高频观测重叠，应被抑制，且不重置低频命中计数。
+            publish(DetectionArray.LOW, 2.0, 5.0)
+            time.sleep(.25)
+            publish(DetectionArray.LOW, 2.05, 5.0)
+            wait(lambda: any(message.targets for message in tracks),
+                 what='dual-frequency confirmation ' + namespace)
+            confirmed = [item for message in tracks for item in message.targets]
+            check(len(confirmed) == 1,
+                  'dual-frequency confirms one track with KF '
+                  + ('on' if internal_kf is True else 'off' if internal_kf is False
+                     else 'omitted'))
+        finally:
+            stop(node)
+
+    run_dual_frequency_test('qa_dual_kf_on', True)
+    run_dual_frequency_test('qa_dual_kf_off', False)
+    run_dual_frequency_test('qa_dual_kf_default', None)
 
     # 参数错误应明确退出，不能带错误范围继续运行。
     rospy.set_param('/qa_invalid/map_frame','map')

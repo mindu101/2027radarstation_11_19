@@ -4,7 +4,7 @@
 std_msgs/Header header
 int8 side               # 0 蓝方，2 红方，-1 未知（沿用 T-DT 的 self_color 约定）
 uint8 robot_id          # 0 表示类别未映射到具体机器人；否则为 1~7 的机器人编号
-uint8 class_id          # 装甲板模型原始类别编号
+int16 class_id          # 装甲板模型原始类别编号；-1 表示尚未识别出装甲板
 float32 x_m             # map 坐标系下的 X，单位米
 float32 y_m             # map 坐标系下的 Y，单位米
 float32 confidence      # 车辆检测置信度

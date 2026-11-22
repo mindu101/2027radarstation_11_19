@@ -61,7 +61,6 @@ vector<STrack> BYTETracker::update(const vector<Object>& objects)
             
         }
     }
-
     // Add newly detected tracklets to tracked_stracks
     for (int i = 0; i < this->tracked_stracks.size(); i++)
     {

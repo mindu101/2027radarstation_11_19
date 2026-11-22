@@ -48,6 +48,18 @@ add_executable(et3_camera_pipeline
     ${BYTETRACK_SOURCES}
 )
 
+# 离线回归：ByteTrack 空帧缓冲期与低置信度更新，不依赖相机。
+add_executable(et3_bytetrack_regression
+    tests/bytetrack_regression.cpp
+    ${BYTETRACK_SOURCES}
+)
+target_include_directories(et3_bytetrack_regression PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/include
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIR}
+)
+target_link_libraries(et3_bytetrack_regression PRIVATE ${OpenCV_LIBS})
+
 target_include_directories(et3_camera_pipeline PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/include

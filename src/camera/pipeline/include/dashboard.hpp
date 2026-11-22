@@ -25,7 +25,8 @@ public:
     DashboardPublisher(std::string output_directory, std::string source_name,
                        float field_width, float field_height);
     void publish(const cv::Mat& frame, const std::vector<DashboardTarget>& targets,
-                 unsigned int latency_ms, bool calibrated);
+                 unsigned int latency_ms, bool calibrated,
+                 int64_t observation_timestamp_ms);
 
 private:
     std::filesystem::path directory_;

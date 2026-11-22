@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 已由 referee_link.py 取代：后者同时读取裁判下行、做决策并发送 0x0305。本文件仅保留作旧入口参考。
 # 来源：radar_station_2027/messenger.cpp 的 0x0305 小地图上报与
 # T-DT_Radar/src/fusion/kalman_filter/src/kalman_filter.cpp 的 12 槽融合输出。
 # 本节点只读融合结果，按官方赛场坐标上报；上报串口与只读无线电串口严格分离。
@@ -123,7 +124,7 @@ class RefereeMap:
             if self.descriptor is None:
                 if os.path.exists(self.radio_input) and os.path.samefile(self.device, self.radio_input):
                     raise OSError('上报口与只读无线电接收口指向同一设备')
-                self.descriptor = open_serial_port(self.device, os.O_WRONLY, self.serial_speed)
+                self.descriptor = open_serial_port(self.device, os.O_RDWR, self.serial_speed)
             frame = minimap_frame(coordinates, self.sequence)
             # 短帧一次提交；驱动短写按断线处理，下一帧从完整帧头重新同步。
             if os.write(self.descriptor, frame) != len(frame):

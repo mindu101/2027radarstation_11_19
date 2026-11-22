@@ -69,12 +69,14 @@ namespace rm
             car_model=std::make_unique<trtyolo::DetectModel>(car_engine, car_option);
         }
         car_it=car_model_pool.begin();
-        if(std::get<2>(image_arg))
-            #ifdef NDEBUG
-            tracker=std::make_unique<BYTETracker>(std::get<2>(image_arg), std::get<2>(image_arg), false);
-            #else
-            tracker=std::make_unique<BYTETracker>(std::get<2>(image_arg), std::get<2>(image_arg), true);
-            #endif
+        // 相机配置 frame_rate_hz=0 表示沿用相机设置，此时原实现不会创建 tracker，
+        // 一旦有检测或空结果就会解引用空指针。这里始终创建，并用 30 作为默认缓冲区参数。
+        const float tracker_fps = std::get<2>(image_arg) > 0 ? std::get<2>(image_arg) : 30.0f;
+        #ifdef NDEBUG
+        tracker=std::make_unique<BYTETracker>(tracker_fps, tracker_fps, false);
+        #else
+        tracker=std::make_unique<BYTETracker>(tracker_fps, tracker_fps, true);
+        #endif
         if(armor_engine&&armor_engine[0])
         {
             trtyolo::InferOption armor_option;
@@ -162,11 +164,18 @@ namespace rm
     }
     std::pair<const std::vector<STrack>, const std::map<int, std::pair<uint8_t, float>>> inferer::track(const trtyolo::DetectRes& inferred, std::chrono::milliseconds delay)
     {
+        if(!tracker)
+            return std::make_pair(std::vector<STrack>(), track_labels);
         std::vector<Object> objects;
         objects.reserve(inferred.num);
         for(size_t i=0;i<inferred.num;++i)
             objects.push_back({cv::Rect2f(inferred.boxes[i].left,inferred.boxes[i].top,inferred.boxes[i].right-inferred.boxes[i].left,inferred.boxes[i].bottom-inferred.boxes[i].top),inferred.classes[i],inferred.scores[i]});
         tracked=tracker->update(objects);
+        // 只保留本帧真正更新过的轨迹：离开画面的旧轨迹不能带着旧位置被反复写成新观测。
+        // 下游融合会按自己的超时/漏检帧数决定是否继续沿用最后一次实测。
+        const int current_frame_id=tracker->current_frame_id();
+        tracked.erase(std::remove_if(tracked.begin(),tracked.end(),
+            [current_frame_id](const STrack& track){return track.frame_id!=current_frame_id;}),tracked.end());
         if(armor_model&&tracked.size())
         {
             std::vector<cv::Mat> armors;
@@ -174,33 +183,54 @@ namespace rm
             armors.reserve(tracked.size()),ids.reserve(tracked.size());
             for(auto i=tracked.begin();i!=tracked.end();++i)
             {
-                float left=std::max(i->tlbr[0],0.0f),top=std::max(i->tlbr[1],0.0f),width=std::min(i->tlbr[2],static_cast<float>(tmp_img.cols))-left,height=std::min(i->tlbr[3],static_cast<float>(tmp_img.rows))-top; //tlbr=top, left, bottom and right edge
+                if(track_image.empty())
+                    continue;
+                float left=std::max(i->tlbr[0],0.0f),top=std::max(i->tlbr[1],0.0f),width=std::min(i->tlbr[2],static_cast<float>(track_image.cols))-left,height=std::min(i->tlbr[3],static_cast<float>(track_image.rows))-top; //tlbr=top, left, bottom and right edge
                 if(width<1||height<1)
                     continue;
-                armors.push_back(tmp_img(cv::Rect2f(left,top,width,height)).clone()); //Do not overflow; Make image continous
+                armors.push_back(track_image(cv::Rect2f(left,top,width,height)).clone()); //Do not overflow; Make image continous
                 ids.push_back(i->track_id);
             }
             track_labels=armor_infer(armors,ids,1000.0/delay.count());
         }
         return std::make_pair(tracked, track_labels);
     }
-    trtyolo::DetectRes inferer::infer(const cv::Mat& img)
+    trtyolo::DetectRes inferer::infer(const cv::Mat& img, int64_t timestamp_ms)
     {
         trtyolo::DetectRes inferred;
+        result_ready_ = false;
         if(thread_pool.size()>0&&(timeout==std::chrono::milliseconds(0)&&thread_pool.size()==threads||thread_pool.front().wait_for(timeout)!=std::future_status::timeout)) //Get a inferred result if available
         {
             inferred=thread_pool.front().get();
             thread_pool.pop_front();
+            // 结果、输入图和采集时间必须同步出队；装甲板裁剪要用产生该车框的那一帧，
+            // 不能用刚抓到的下一帧，否则车辆移动或推理积压时会裁到错误位置。
+            if(!thread_images.empty())
+            {
+                track_image=std::move(thread_images.front());
+                thread_images.pop_front();
+            }
+            if(!thread_timestamps_ms.empty())
+            {
+                result_timestamp_ms_=thread_timestamps_ms.front();
+                thread_timestamps_ms.pop_front();
+            }
+            result_ready_ = true;
         }
         if(!img.empty())
         {
             //Detect
-            tmp_img=img;
             if(thread_pool.size()<threads)
             {
                 if(thread_pool.size()>=car_model_pool.size())
                     car_it=car_model_pool.insert(car_it,car_model->clone());
-                thread_pool.push_back(std::async([](cv::Mat img, trtyolo::DetectModel& car_model)->trtyolo::DetectRes{return car_model.predict(trtyolo::Image(img.data,img.cols,img.rows));},tmp_img,std::ref(**car_it)));
+                const int64_t frame_timestamp_ms =
+                    timestamp_ms > 0 ? timestamp_ms
+                                     : std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           std::chrono::system_clock::now().time_since_epoch()).count();
+                thread_images.push_back(img);           // Mat 浅拷贝，数据由引用计数保持
+                thread_timestamps_ms.push_back(frame_timestamp_ms);
+                thread_pool.push_back(std::async([](cv::Mat img, trtyolo::DetectModel& car_model)->trtyolo::DetectRes{return car_model.predict(trtyolo::Image(img.data,img.cols,img.rows));},img,std::ref(**car_it)));
                 ++car_it;
                 if(car_it==car_model_pool.end())
                     car_it=car_model_pool.begin();

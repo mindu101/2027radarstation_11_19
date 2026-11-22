@@ -16,6 +16,8 @@ public:
     BYTETracker(int frame_rate = 30, int track_buffer = 30, bool return_lost = false, float high_thresh = 0.6f, float match_thresh = 0.8f);
 
     vector<STrack> update(const vector<Object>& objects);
+    // 当前帧号；用于只输出本帧真正更新过的轨迹。
+    int current_frame_id() const { return frame_id; }
     Scalar get_color(int idx);
 
 private:

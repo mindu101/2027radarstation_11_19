@@ -4,6 +4,8 @@
   <arg name="rviz" default="false" />
   <arg name="namespace" default="radar" />
   <arg name="radio" default="true" />
+  <arg name="radio_receiver" default="$(arg radio)" />
+  <arg name="referee_report" default="$(arg radio)" />
   <arg name="radio_config" default="$(find et3_serial_receiver)/config/radio.yaml" />
   <arg name="fusion" default="true" />
   <arg name="fusion_config" default="$(find et3_fusion)/config/fusion.yaml" />
@@ -13,10 +15,10 @@
   <arg name="rviz_config" default="$(find et3_localization)/rviz/radar.rviz"/>
   <group ns="$(arg namespace)">
     <rosparam command="load" file="$(arg config)" />
-    <node if="$(arg radio)" pkg="et3_serial_receiver" type="serial_receiver.py" name="radio" output="screen">
+    <node if="$(arg radio_receiver)" pkg="et3_serial_receiver" type="serial_receiver.py" name="radio" output="screen">
       <rosparam command="load" file="$(arg radio_config)" />
     </node>
-    <node if="$(arg radio)" pkg="et3_serial_receiver" type="referee_map.py" name="referee_map" output="screen">
+    <node if="$(arg referee_report)" pkg="et3_serial_receiver" type="referee_link.py" name="referee_link" output="screen">
       <rosparam command="load" file="$(arg referee_map_config)"/>
     </node>
     <node pkg="et3_localization" type="localization_node" name="localization" output="screen" required="true" />

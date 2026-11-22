@@ -4,12 +4,17 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 compose=(docker compose -f "$root/docker/compose.yaml")
-if [[ -n "${ET3_RADIO_TTY:-}" || -n "${ET3_REFEREE_TTY:-}" ]]; then
-  if [[ "${ET3_RADIO_TTY:-}" -ef "${ET3_REFEREE_TTY:-}" ]]; then
-    echo '无线电接收与裁判上报需要两个不同的串口。' >&2
-    exit 2
-  fi
-  compose+=(-f "$root/docker/serial.compose.yaml")
+# 接收口和上报口可以独立挂载；只有两者都设置时才检查是否指向同一设备。
+if [[ -n "${ET3_RADIO_TTY:-}" && -n "${ET3_REFEREE_TTY:-}" \
+      && "${ET3_RADIO_TTY}" -ef "${ET3_REFEREE_TTY}" ]]; then
+  echo '无线电接收与裁判上报需要两个不同的串口。' >&2
+  exit 2
+fi
+if [[ -n "${ET3_RADIO_TTY:-}" ]]; then
+  compose+=(-f "$root/docker/serial-radio.compose.yaml")
+fi
+if [[ -n "${ET3_REFEREE_TTY:-}" ]]; then
+  compose+=(-f "$root/docker/serial-referee.compose.yaml")
 fi
 case "${1:-}" in
   build)

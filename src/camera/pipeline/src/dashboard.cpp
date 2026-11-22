@@ -22,7 +22,8 @@ DashboardPublisher::DashboardPublisher(std::string output_directory, std::string
 }
 
 void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<DashboardTarget>& targets,
-                                 unsigned int latency_ms, bool calibrated) {
+                                 unsigned int latency_ms, bool calibrated,
+                                 int64_t observation_timestamp_ms) {
     if (frame.empty()) return;
     const auto now = std::chrono::steady_clock::now();
     if (last_publish_.time_since_epoch().count() && now - last_publish_ < std::chrono::milliseconds(80))
@@ -54,7 +55,10 @@ void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<Dashboa
                                    .count();
         std::ostringstream json;
         json << std::fixed << std::setprecision(2);
+        // timestamp_ms 是写快照的时间；observation_timestamp_ms 才是目标实际被观测到的帧时间。
+        // 桥节点只用后者判断过期，避免旧目标因为反复写文件而获得新时间。
         json << "{\"sequence\":" << next_sequence << ",\"timestamp_ms\":" << timestamp
+             << ",\"observation_timestamp_ms\":" << observation_timestamp_ms
              << ",\"source\":\"" << source_ << "\",\"width\":" << frame.cols
              << ",\"height\":" << frame.rows << ",\"field_width\":" << field_width_
              << ",\"field_height\":" << field_height_ << ",\"latency_ms\":" << latency_ms

@@ -14,16 +14,22 @@ from et3_vision_interface.msg import MatchInfo
 
 
 def map_class(class_id, self_color, robot_numbers, class_ids):
-    """返回 (side, robot_id)。未知颜色时两侧表都尝试，仍无法唯一确定则视为未知。"""
-    # 裁判颜色已知时先查己方表（与 radar_station 的 robot_classes 查找顺序一致），
-    # 颜色未知时按蓝、红顺序各查一次；两张表都含哨兵类别 254，无法唯一确定时按先查到的一侧。
-    sides = [self_color] if self_color in (0, 2) else [0, 2]
-    for side in sides:
-        table = class_ids['blue' if side == 0 else 'red']
-        if class_id in table:
-            index = table.index(class_id)
-            if 0 <= index < len(robot_numbers):
-                return side, robot_numbers[index]
+    """返回 (side, robot_id)。
+
+    类别只出现在一张表时，按该表返回绝对阵营，与己方颜色无关；
+    两表共有的类别（当前为 254）无法单凭类别区分红蓝，返回未知，
+    避免由遍历顺序决定身份。self_color 保留给未来需要额外身份信息的场景。
+    """
+    blue_table = class_ids['blue']
+    red_table = class_ids['red']
+    in_blue = class_id in blue_table
+    in_red = class_id in red_table
+    if in_blue and not in_red:
+        index = blue_table.index(class_id)
+        return (0, robot_numbers[index]) if index < len(robot_numbers) else (-1, 0)
+    if in_red and not in_blue:
+        index = red_table.index(class_id)
+        return (2, robot_numbers[index]) if index < len(robot_numbers) else (-1, 0)
     return -1, 0
 
 
@@ -73,21 +79,36 @@ class CameraBridge:
         return observation
 
     def publish_snapshot(self, snapshot):
-        timestamp_seconds = float(snapshot.get('timestamp_ms', 0)) / 1000.0
-        if timestamp_seconds <= 0:
+        # timestamp_ms 是快照写入时间，用来判断相机流程是否还在出图；
+        # observation_timestamp_ms 是最后一次真实目标观测时间，用来让旧位置按时失效。
+        # 两者必须分开：空场冷启动时 observation 为 0，但快照本身是新鲜的。
+        write_ms = float(snapshot.get('timestamp_ms', 0) or 0)
+        if write_ms <= 0:
             return
-        stamp = rospy.Time.from_sec(timestamp_seconds)
-        # 宿主与容器共享系统时钟；用 time.time() 判断快照过期，避免 ROS 时钟被重映射时误判。
-        if time.time() - timestamp_seconds > self.stale_after:
-            # 相机流程已停止或卡死：发布空数组，让融合层按时间超时回退。
-            message = CameraObservationArray()
+        observation_ms = float(snapshot.get('observation_timestamp_ms', write_ms) or 0)
+        targets = snapshot.get('targets', []) or []
+        now_seconds = time.time()
+        write_seconds = write_ms / 1000.0
+        observation_seconds = observation_ms / 1000.0 if observation_ms > 0 else 0.0
+
+        message = CameraObservationArray()
+        message.header.frame_id = 'map'
+        # 相机流程停止或卡死：发空数组，让融合层按时间超时回退。
+        if now_seconds - write_seconds > self.stale_after:
             message.header.stamp = rospy.Time.now()
             self.publisher.publish(message)
             return
-        message = CameraObservationArray()
+        # 相机还在出图，但目标观测已经过期：旧位置不能再被当成新观测。
+        if targets and (observation_seconds <= 0 or
+                        now_seconds - observation_seconds > self.stale_after):
+            message.header.stamp = rospy.Time.from_sec(write_seconds)
+            self.publisher.publish(message)
+            return
+        # 有目标用来源帧时间；空场用快照时间，表示这一帧确实没有目标。
+        stamp = rospy.Time.from_sec(
+            observation_seconds if targets and observation_seconds > 0 else write_seconds)
         message.header.stamp = stamp
-        message.header.frame_id = 'map'
-        for target in snapshot.get('targets', []):
+        for target in targets:
             message.observations.append(self.make_observation(target, stamp))
         self.publisher.publish(message)
 

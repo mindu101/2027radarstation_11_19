@@ -13,7 +13,9 @@ from et3_serial_receiver.protocol import frame_checksum, header_checksum, open_s
 
 import rospy
 from et3_radio_interface.msg import Position
-from et3_serial_receiver.msg import MatchResult, MatchStatus, RadioFieldPositions
+from et3_serial_receiver import referee_protocol as proto
+from et3_serial_receiver.msg import (MatchResult, MatchStatus, RadioFieldPositions,
+                                     RadioPassword, RadioState)
 from et3_vision_interface.msg import MatchInfo
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 
@@ -49,6 +51,15 @@ class SerialReceiver:
         self.match_status_publisher = rospy.Publisher('~match_status', MatchStatus, queue_size=8)
         self.match_info_publisher = rospy.Publisher('~match_info', MatchInfo, queue_size=1)
         self.position_publisher = rospy.Publisher('~position', Position, queue_size=1)
+        self.radio_state_publisher = rospy.Publisher('~state', RadioState, queue_size=1,
+                                                     latch=True)
+        self.password_publisher = rospy.Publisher('~password', RadioPassword,
+                                                  queue_size=1, latch=True)
+        self.radio_fields = {'hp': [0] * 6, 'ammo': [0] * 5,
+                             'remaining_coins': 0, 'total_coins': 0,
+                             'active_buffs': 0, 'terrain_and_control': 0,
+                             'buff_data': [0] * 47, 'password': [0] * 6,
+                             'password_received': False}
         self.field_positions_publisher = rospy.Publisher('~field_positions', RadioFieldPositions, queue_size=1)
         self.match_result_publisher = rospy.Publisher('~match_result', MatchResult, queue_size=8)
         self.publisher = rospy.Publisher('~status', DiagnosticArray, queue_size=1, latch=True)
@@ -99,9 +110,10 @@ class SerialReceiver:
             self.match_time = min(remaining_seconds, 32767)
             self.publish_match_info()
         elif command == ROBOT_STATUS_COMMAND and len(payload) >= 1:
-            # 0x0201 的首字节是机器人编号；100 段为红方，1~99 为蓝方。
+            # 0x0201 首字节是机器人编号。按 radar_station_2027/messenger.cpp：
+            # 100 段（如 109）是蓝方，1~99（如 9）是红方；本项目枚举 0=蓝、2=红。
             robot_id = payload[0]
-            self.self_color = 2 if robot_id >= 100 else 0
+            self.self_color = 0 if robot_id >= 100 else 2
             self.publish_match_info()
         elif command == RADIO_POSITION_COMMAND and len(payload) == 24:
             coordinates = list(struct.unpack('<12H', payload))
@@ -129,6 +141,36 @@ class SerialReceiver:
             result.header.stamp = rospy.Time.now()
             result.winner = payload[0]
             self.match_result_publisher.publish(result)
+        elif command == proto.RADIO_HP and len(payload) == 12:
+            self.radio_fields['hp'] = proto.parse_radio_hp(payload)['hp']
+            self.publish_radio_state()
+        elif command == proto.RADIO_AMMO and len(payload) == 10:
+            self.radio_fields['ammo'] = proto.parse_radio_ammo(payload)['ammo']
+            self.publish_radio_state()
+        elif command == proto.RADIO_TEAM_STATUS and len(payload) == 12:
+            self.radio_fields.update(proto.parse_radio_team_status(payload))
+            self.publish_radio_state()
+        elif command == proto.RADIO_BUFFS and len(payload) == 47:
+            self.radio_fields['buff_data'] = proto.parse_radio_buffs(payload)['buff_data']
+            self.publish_radio_state()
+        elif command == proto.RADIO_PASSWORD and len(payload) >= 6:
+            password = proto.parse_radio_password(payload)['password']
+            self.radio_fields['password'] = password
+            self.radio_fields['password_received'] = True
+            message = RadioPassword()
+            message.header.stamp = rospy.Time.now()
+            message.password = password
+            self.password_publisher.publish(message)
+            self.publish_radio_state()
+
+    def publish_radio_state(self):
+        message = RadioState()
+        message.header.stamp = rospy.Time.now()
+        for name, value in self.radio_fields.items():
+            if name != 'password_received':
+                setattr(message, name, value)
+        message.password_received = self.radio_fields['password_received']
+        self.radio_state_publisher.publish(message)
 
     def publish_match_info(self):
         message = MatchInfo()

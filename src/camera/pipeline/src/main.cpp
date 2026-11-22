@@ -79,14 +79,23 @@ void write_result(const cv::Mat& image,
                                   const std::map<int, std::pair<uint8_t, float>>>& result,
                   const MapToCameraPose& pose,
                   double projection_height_m,
+                  const std::string& projection_point,
                   DashboardPublisher& dashboard,
-                  unsigned int latency_ms) {
+                  unsigned int latency_ms,
+                  int64_t observation_timestamp_ms) {
     std::vector<DashboardTarget> targets;
     targets.reserve(result.first.size());
     for (const auto& track : result.first) {
         const cv::Point2f bottom_left(track.tlbr[0], track.tlbr[3]);
         const cv::Point2f bottom_right(track.tlbr[2], track.tlbr[3]);
-        cv::Point2f pixel = (bottom_left + bottom_right) / 2.0f;
+        // 相机与激光雷达必须约定同一个“车辆位置”参考点：
+        // bottom_center 适合贴地目标；center 与聚类三维框中心更接近，
+        // 此时 projection_height_m 应填车辆中心高度。
+        const cv::Point2f pixel =
+            projection_point == "center"
+                ? cv::Point2f((track.tlbr[0] + track.tlbr[2]) * 0.5f,
+                              (track.tlbr[1] + track.tlbr[3]) * 0.5f)
+                : (bottom_left + bottom_right) / 2.0f;
         DashboardTarget target;
         target.track_id = track.track_id;
         target.confidence = track.score;
@@ -108,7 +117,7 @@ void write_result(const cv::Mat& image,
         }
         targets.push_back(target);
     }
-    dashboard.publish(image, targets, latency_ms, pose.valid);
+    dashboard.publish(image, targets, latency_ms, pose.valid, observation_timestamp_ms);
 }
 
 void apply_camera_settings(camera::camera& cam, const cv::FileNode& settings) {
@@ -214,6 +223,12 @@ int main(int argc, char** argv) {
     const float field_width = read_optional<float>(output_settings, "field_width_m", 28.0f);
     const float field_height = read_optional<float>(output_settings, "field_height_m", 15.0f);
     const double projection_height = read_optional<double>(output_settings, "projection_height_m", 0.0);
+    const std::string projection_point =
+        read_optional<std::string>(output_settings, "projection_point", "bottom_center");
+    if (projection_point != "bottom_center" && projection_point != "center") {
+        std::cerr << "output.projection_point 只能是 bottom_center 或 center" << std::endl;
+        return 1;
+    }
     const unsigned int wait_timeout_ms = read_optional<int>(camera_settings, "wait_timeout_ms", 2);
 
     // 只保留海康相机（Aravis）入口；serial_number 为空时按索引打开。
@@ -221,16 +236,19 @@ int main(int argc, char** argv) {
     camera_settings["serial_number"] >> serial_number;
     const int camera_index = read_optional<int>(camera_settings, "index", 0);
     camera::aravis camera_handle;
+    // 设备暂时未插或权限不足时 aravis::open 会抛异常；这里必须捕获后重试，
+    // 否则启动脚本只能看到一个已经崩溃的进程。
     while (!camera_handle.isopened()) {
-        if (serial_number.empty())
-            camera_handle.open(static_cast<size_t>(camera_index));
-        else
-            camera_handle.open(serial_number.c_str());
-        if (!camera_handle.isopened()) {
-            std::cerr << "无法打开海康相机 [" << (camera::aravis::last_error ? camera::aravis::last_error->code : 0)
-                      << "]，1 秒后重试." << std::endl;
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+        try {
+            if (serial_number.empty())
+                camera_handle.open(static_cast<size_t>(camera_index));
+            else
+                camera_handle.open(serial_number.c_str());
+        } catch (const std::exception& error) {
+            std::cerr << "无法打开海康相机：" << error.what() << "，1 秒后重试." << std::endl;
         }
+        if (!camera_handle.isopened())
+            std::this_thread::sleep_for(std::chrono::seconds(1));
     }
     apply_camera_settings(camera_handle, camera_settings);
     std::cerr << "相机句柄: " << camera_handle.get_handle() << std::endl;
@@ -274,6 +292,7 @@ int main(int argc, char** argv) {
     }
 
     std::pair<std::vector<STrack>, std::map<int, std::pair<uint8_t, float>>> result;
+    int64_t last_observation_timestamp_ms = 0;
     auto last_result = std::chrono::steady_clock::now();
     auto previous_frame = std::chrono::steady_clock::now();
     std::string bayer_conversion;
@@ -298,14 +317,22 @@ int main(int argc, char** argv) {
         const auto now = std::chrono::steady_clock::now();
         const auto frame_delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous_frame);
         previous_frame = now;
-        const trtyolo::DetectRes inferred = inferer.infer(image);
-        if (inferred.num > 0) {
+        // 用抓帧时的系统时间作为该帧观测时间，而不是写文件时间。
+        const int64_t frame_timestamp_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+        const trtyolo::DetectRes inferred = inferer.infer(image, frame_timestamp_ms);
+        if (inferer.result_ready()) {
+            // 空结果也要交给跟踪器处理漏检；只有真正拿到目标时才推进观测时间。
             result = inferer.track(inferred, frame_delta);
-            last_result = now;
+            if (inferred.num > 0) {
+                last_observation_timestamp_ms = inferer.result_timestamp_ms();
+                last_result = now;
+            }
         }
         const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
-        write_result(image, result, pose, projection_height, dashboard,
-                     static_cast<unsigned int>(latency.count()));
+        write_result(image, result, pose, projection_height, projection_point, dashboard,
+                     static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms);
         std::cerr << "Cycle: " << frame_delta.count() << "ms" << std::endl;
     }
     camera_handle.stop();

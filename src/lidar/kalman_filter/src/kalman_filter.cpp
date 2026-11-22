@@ -47,6 +47,7 @@ class Tracker {
       initial_velocity_std_, marker_lifetime_;
   int minimum_confirm_hits_, max_pending_frames_, max_tracks_;
   unsigned maximum_missed_frames_;
+  bool use_internal_kf_ = true;
   static Eigen::Vector2d planarPosition(const Detection &detection) {
     return {detection.position.x, detection.position.y};
   }
@@ -162,36 +163,47 @@ class Tracker {
           track.consecutive_missed_frames <= maximum_missed_frames_) {
         ++track.consecutive_missed_frames;
       }
-      const double elapsed_seconds = (stamp - track.filter_stamp).toSec();
-      track.filter.predict(elapsed_seconds, acceleration_std_);
+      if (use_internal_kf_) {
+        const double elapsed_seconds = (stamp - track.filter_stamp).toSec();
+        track.filter.predict(elapsed_seconds, acceleration_std_);
+      }
       track.filter_stamp = stamp;
     }
 
     struct AssociationCandidate {
       size_t track_index;
       size_t detection_index;
-      double squared_mahalanobis_distance;
+      // 开启内部 KF 时是马氏距离平方，关闭时是平面距离；都按从小到大贪心匹配。
+      double cost;
     };
     std::vector<AssociationCandidate> association_candidates;
     const double measurement_std = measurement_std_[source];
     const double measurement_variance = measurement_std * measurement_std;
     for (size_t track_index = 0; track_index < tracks_.size(); ++track_index) {
-      const auto &filter = tracks_[track_index].filter;
-      const Eigen::Vector2d predicted_position = filter.state.head<2>();
+      const auto &track = tracks_[track_index];
+      // 关闭内部 KF 时，以最近一次有效实测位置为关联中心。
+      const Eigen::Vector2d reference_position =
+          use_internal_kf_
+              ? track.filter.state.head<2>()
+              : Eigen::Vector2d(track.last_measured_position.x,
+                                track.last_measured_position.y);
       for (size_t detection_index = 0; detection_index < detections.size();
            ++detection_index) {
         const auto observed_position =
             planarPosition(detections[detection_index]);
         const double planar_distance =
-            (predicted_position - observed_position).norm();
-        const bool within_planar_gate =
-            planar_distance <= association_distance_;
-        if (!within_planar_gate) {
+            (reference_position - observed_position).norm();
+        if (planar_distance > association_distance_) {
+          continue;
+        }
+        if (!use_internal_kf_) {
+          association_candidates.push_back(
+              {track_index, detection_index, planar_distance});
           continue;
         }
         const double squared_mahalanobis_distance =
-            filter.squaredMahalanobisDistance(observed_position,
-                                              measurement_variance);
+            track.filter.squaredMahalanobisDistance(observed_position,
+                                                    measurement_variance);
         if (squared_mahalanobis_distance <= mahalanobis_gate_) {
           association_candidates.push_back(
               {track_index, detection_index, squared_mahalanobis_distance});
@@ -202,8 +214,7 @@ class Tracker {
     std::sort(association_candidates.begin(), association_candidates.end(),
               [](const AssociationCandidate &left,
                  const AssociationCandidate &right) {
-                return left.squared_mahalanobis_distance <
-                       right.squared_mahalanobis_distance;
+                return left.cost < right.cost;
               });
     std::vector<bool> matched_tracks(tracks_.size(), false);
     std::vector<bool> matched_detections(detections.size(), false);
@@ -221,7 +232,9 @@ class Tracker {
       if (detection.latest_stamp <= track.latest_support_stamp) {
         continue;
       }
-      track.filter.update(planarPosition(detection), measurement_variance);
+      if (use_internal_kf_) {
+        track.filter.update(planarPosition(detection), measurement_variance);
+      }
       track.consecutive_missed_frames = 0;
       track.last_measured_position = detection.position;
       track.size = detection.size;
@@ -249,8 +262,13 @@ class Tracker {
       }
       auto &track = tracks_[track_index];
       // 低频框被高频抑制并不等于低频漏检。这里只修改当前来源的计数。
+      const Eigen::Vector2d track_position =
+          use_internal_kf_
+              ? Eigen::Vector2d(track.filter.state(0), track.filter.state(1))
+              : Eigen::Vector2d(track.last_measured_position.x,
+                                track.last_measured_position.y);
       if (source == kLowFrequency &&
-          overlapsRecentHighObservation(track.filter.state.head<2>(), stamp)) {
+          overlapsRecentHighObservation(track_position, stamp)) {
         continue;
       }
       track.consecutive_hits[source] = 0;
@@ -276,11 +294,13 @@ class Tracker {
       }
       Track track{};
       track.id = next_track_id_++;
-      track.filter.state << detection.position.x, detection.position.y, 0, 0;
-      track.filter.covariance.setZero();
-      track.filter.covariance.diagonal() << initial_position_variance,
-          initial_position_variance, initial_velocity_variance,
-          initial_velocity_variance;
+      if (use_internal_kf_) {
+        track.filter.state << detection.position.x, detection.position.y, 0, 0;
+        track.filter.covariance.setZero();
+        track.filter.covariance.diagonal() << initial_position_variance,
+            initial_position_variance, initial_velocity_variance,
+            initial_velocity_variance;
+      }
       track.filter_stamp = stamp;
       track.latest_support_stamp = detection.latest_stamp;
       track.last_hit_by_source[source] = detection.latest_stamp;
@@ -425,6 +445,9 @@ public:
         et3::readNumberParameter(private_handle_, "initial_velocity_std", 2.0);
     marker_lifetime_ =
         et3::readNumberParameter(private_handle_, "marker_lifetime", 0.3);
+    // false：关联只用最近一次实测 XY；true：沿用预测位置 + 马氏门限。
+    // 省略该字段的旧配置按 true 处理，保持升级后行为不变。
+    private_handle_.param<bool>("use_internal_kf", use_internal_kf_, true);
     minimum_confirm_hits_ =
         et3::readIntegerParameter(private_handle_, "min_confirm_hits", 3);
     maximum_missed_frames_ =

@@ -65,6 +65,7 @@ cluster:
 # 旧 max_missed_frames=4 的删除条件是 >4（第5次未匹配）；且旧逻辑仅在点云回调时检查丢失。
 # maximum_missed_frames 控制输出。内部轨迹按两路时间寿命删除，断流时由定时器继续清理。
 kalman_filter:
+  use_internal_kf: false       # true 使用 KF 预测关联；false 按最近实测位置关联
   nms_distance_threshold: 0.7  # 去重距离：如果低频框旁边 0.7m 内已经有高频框了，就信高频的，把低频框扔掉 | 原版对照：新增；原无双频观测去重。
   nms_time_window: 0.1         # 做上面那个去重对比时，只拿最近 100ms 内的高频框来比 | 原版对照：新增；原无高频历史仲裁窗口，和旧 max_predict_gap 不是一回事。
   reorder_delay: 0.12          # 稍微等 120ms 再处理，防止高频和低频两路消息在网络里一前一后乱序到达 | 原版对照：新增；原无观测时间重排缓冲。

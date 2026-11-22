@@ -1,0 +1,6 @@
+# 来源：本工程把裁判上报串口映射到 Noetic 容器；仅设置 ET3_REFEREE_TTY 时独立加载。
+# 使用读写映射，为后续接收裁判下行（0x0003/0x0201/0x020C/0x020E）保留能力。
+services:
+  et3:
+    devices:
+      - "${ET3_REFEREE_TTY:?设置裁判上报设备}:/dev/ttyUSB1:rw"
