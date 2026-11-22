@@ -63,9 +63,30 @@ extrinsics:
 # 等价于 ./scripts/camera_calibration.py extrinsics
 ```
 
-点选窗口中左键依次点击参考点，`ROI (4x)` 窗口会放大鼠标附近区域方便对点；
-回车确认，退格撤销。成功后会自动更新相机流程读取的合并文件
+点选窗口可自由缩放；左键依次点击参考点，右键/退格撤销，回车确认，Q 取消。
+顶部显示下一个点的 map 坐标，刚点击的点显示像素和 map 坐标，`ROI (4x)` 窗口跟随鼠标放大。成功后会自动更新相机流程读取的合并文件
 `src/camera/calibration/data/laboratory.yaml`，不需要再单独跑 `import`。
+
+## 2.1 雷达位姿（可选）
+
+默认 `radar.yaml` 的 `localization.mode: fixed` 且外参全零，表示 `map = 雷达坐标系`，实验室联调可以直接用。要像 T-DT 一样自动配准到场地点云：
+
+```yaml
+localization:
+  mode: gicp
+  gicp_map_pcd: config/RM2026.pcd
+  gicp_initial_translation: [0.0, 0.0, 0.0]
+  gicp_initial_rpy_deg: [0.0, 0.0, 0.0]
+```
+
+启动后看：
+
+```bash
+rostopic echo /radar/localization/gicp_fitness
+rostopic echo /radar/localization/gicp_aligned
+```
+
+`gicp_aligned: true` 后才会发布 `map <- ws_scan` TF 并采集背景。实验室如果没有场地点云，保持 `fixed` 全零即可。
 
 ## 3. 正常运行
 

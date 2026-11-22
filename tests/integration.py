@@ -2,6 +2,7 @@
 # 来源：本工程在独立 Noetic Master 上用合成点云、检测帧及伪串口验证节点。
 """容器内 ROS 集成测试。独立 master 11339，不连接实机驱动，不改正式 YAML。"""
 import json
+import math
 import os
 import signal
 import select
@@ -653,6 +654,76 @@ try:
              what='camera miss frames limit stops output before time timeout')
     finally:
         stop(fusion_node)
+
+    # GICP 自动定位：合成场地点云 + 已知雷达位姿，验证配准结果和 TF 方向。
+    with tempfile.TemporaryDirectory() as temporary:
+        points = []
+        for x in np.arange(-5, 5.01, .4):
+            for y in np.arange(-4, 4.01, .4):
+                points.append((x, y, 0.))
+        for x in np.arange(-5, 5.01, .4):
+            for z in np.arange(.2, 2.01, .2):
+                points += [(x, -4, z), (x, 4, z)]
+        for y in np.arange(-4, 4.01, .4):
+            for z in np.arange(.2, 2.01, .2):
+                points += [(-5, y, z), (5, y, z)]
+        for cx, cy in [(-2, -1), (2, 1.5)]:
+            for dx in np.arange(-.5, .51, .2):
+                for dy in np.arange(-.5, .51, .2):
+                    for z in np.arange(0, 1.01, .2):
+                        points.append((cx + dx, cy + dy, z))
+        points = np.asarray(points)
+        map_path = Path(temporary) / 'map.pcd'
+        with open(map_path, 'w') as stream:
+            stream.write('VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\n'
+                         'COUNT 1 1 1\n')
+            stream.write(f'WIDTH {len(points)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\n'
+                         f'POINTS {len(points)}\nDATA ascii\n')
+            for point in points:
+                stream.write(f'{point[0]} {point[1]} {point[2]}\n')
+        yaw = math.radians(20.)
+        rotation = np.array([[math.cos(yaw), -math.sin(yaw), 0],
+                             [math.sin(yaw), math.cos(yaw), 0], [0, 0, 1]])
+        translation = np.array([2., -1., 1.5])
+        source = (points - translation) @ rotation  # R^T (p_map - t)
+        rospy.set_param('/qa_gicp/localization', {
+            'mode': 'gicp', 'input_topic': '/qa_gicp/raw',
+            'gicp_map_pcd': str(map_path), 'gicp_accumulate_frames': 10,
+            'gicp_angular_grid_deg': .5, 'gicp_voxel_size': .2,
+            'gicp_max_correspondence_distance': 1.5, 'gicp_fitness_threshold': .05,
+            'gicp_crop_min': [-1000, -1000, -1000],
+            'gicp_crop_max': [1000, 1000, 1000],
+            'gicp_initial_translation': [1.5, -.5, 1.2],
+            'gicp_initial_rpy_deg': [0, 0, 15],
+        })
+        gicp_extrinsics = watch('/qa_gicp/extrinsics', TransformStamped)
+        gicp_node = start(['rosrun', 'et3_localization', 'localization_node',
+                           '__ns:=/qa_gicp', '__name:=localization'], 'gicp')
+        gicp_raw = rospy.Publisher('/qa_gicp/raw', PointCloud2, queue_size=2)
+        try:
+            wait(lambda: gicp_raw.get_num_connections() > 0, what='gicp input subscriber')
+            for _ in range(30):
+                gicp_raw.publish(pc.create_cloud_xyz32(
+                    Header(stamp=rospy.Time.now(), frame_id='ws_scan'),
+                    source.tolist()))
+                time.sleep(.08)
+                if gicp_extrinsics:
+                    break
+            wait(lambda: gicp_extrinsics, what='gicp extrinsic')
+            fitted = gicp_extrinsics[-1]
+            position = fitted.transform.translation
+            quaternion = fitted.transform.rotation
+            fitted_yaw = math.degrees(math.atan2(
+                2 * (quaternion.w * quaternion.z + quaternion.x * quaternion.y),
+                1 - 2 * (quaternion.y * quaternion.y + quaternion.z * quaternion.z)))
+            check(fitted.header.frame_id == 'map' and fitted.child_frame_id == 'ws_scan'
+                  and np.linalg.norm([position.x - translation[0],
+                                      position.y - translation[1],
+                                      position.z - translation[2]]) < .05
+                  and abs(fitted_yaw - 20.) < 2.,
+                  'gicp registration recovers T_map_lidar from field cloud')
+        finally:
+            stop(gicp_node)
 
     # 参数错误应明确退出，不能带错误范围继续运行。
     rospy.set_param('/qa_invalid/map_frame','map')

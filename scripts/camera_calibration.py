@@ -134,8 +134,10 @@ def selected_pixels(image, count, max_width, world_points=None):
     """按世界点顺序点击像素，并提供一个跟随鼠标的放大窗口，方便精确对点。"""
     scale = min(1.0, max_width / image.shape[1])
     preview = cv2.resize(image, None, fx=scale, fy=scale)
+    if preview.ndim == 2:
+        preview = cv2.cvtColor(preview, cv2.COLOR_GRAY2BGR)
     points = []
-    cursor = [0, 0]
+    cursor = [preview.shape[1] // 2, preview.shape[0] // 2]
     window = 'Lab reference points'
     roi_window = 'ROI (4x)'
 
@@ -149,6 +151,8 @@ def selected_pixels(image, count, max_width, world_points=None):
             cursor[:] = [x, y]
         elif event == cv2.EVENT_LBUTTONDOWN and len(points) < count:
             points.append(image_coordinates(x, y))
+        elif event == cv2.EVENT_RBUTTONDOWN and points:
+            points.pop()
 
     def draw_roi():
         x, y = image_coordinates(*cursor)
@@ -164,10 +168,15 @@ def selected_pixels(image, count, max_width, world_points=None):
                  (0, 0, 255), 1)
         cv2.line(magnified, (center[0], center[1] - 30), (center[0], center[1] + 30),
                  (0, 0, 255), 1)
+        cv2.putText(magnified, f'pixel ({x:.1f}, {y:.1f})', (8, 18),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
         cv2.imshow(roi_window, magnified)
 
-    cv2.namedWindow(window)
-    cv2.namedWindow(roi_window)
+    # WINDOW_NORMAL 允许自由缩放窗口；之前的 AUTOSIZE 窗口不能调整大小。
+    cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(window, preview.shape[1], preview.shape[0])
+    cv2.namedWindow(roi_window, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(roi_window, 480, 480)
     cv2.setMouseCallback(window, click)
     try:
         while True:
@@ -175,18 +184,36 @@ def selected_pixels(image, count, max_width, world_points=None):
             for index, (x, y) in enumerate(points, start=1):
                 center = (round(x * preview.shape[1] / image.shape[1]),
                           round(y * preview.shape[0] / image.shape[0]))
-                cv2.circle(canvas, center, 3, (0, 255, 0), -1)
-                cv2.putText(canvas, str(index), center, cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6, (0, 255, 0), 1)
+                cv2.circle(canvas, center, 4, (0, 255, 0), -1)
+                cv2.putText(canvas, str(index), (center[0] + 5, center[1] - 5),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            # 顶部提示当前应该点第几个点，以及它对应的 map 坐标。
             if len(points) < count:
-                prompt = f'Click point {len(points) + 1}/{count}'
+                prompt = f'Next point {len(points) + 1}/{count}'
                 if world_points is not None and len(world_points) > len(points):
-                    x, y, z = world_points[len(points)]
-                    prompt += f'  map=({x:.3f}, {y:.3f}, {z:.3f}) m'
+                    wx, wy, wz = world_points[len(points)]
+                    prompt += f': map ({wx:.3f}, {wy:.3f}, {wz:.3f}) m'
             else:
-                prompt = 'All points selected: Enter to confirm, Backspace to undo'
-            cv2.putText(canvas, prompt, (10, canvas.shape[0] - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+                prompt = f'All {count} points selected: Enter = confirm, Backspace = undo'
+            cv2.putText(canvas, prompt, (10, 28), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.62, (0, 255, 255), 2)
+            # 刚点击的点：显示像素坐标和它对应的世界坐标，方便核对顺序。
+            if points:
+                u, v = points[-1]
+                last = f'Last click #{len(points)}: pixel ({u:.1f}, {v:.1f})'
+                if world_points is not None and len(world_points) >= len(points):
+                    wx, wy, wz = world_points[len(points) - 1]
+                    last += f' -> map ({wx:.3f}, {wy:.3f}, {wz:.3f})'
+                cv2.putText(canvas, last, (10, 56), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.55, (0, 255, 0), 2)
+            u, v = image_coordinates(*cursor)
+            cv2.putText(canvas, f'cursor pixel ({u:.1f}, {v:.1f})',
+                        (10, canvas.shape[0] - 36), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (255, 255, 0), 2)
+            cv2.putText(canvas,
+                        'Left click add | Right click / Backspace undo | Enter confirm | Q cancel',
+                        (10, canvas.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (200, 200, 200), 2)
             draw_roi()
             cv2.imshow(window, canvas)
             key = cv2.waitKey(25) & 255
@@ -194,7 +221,9 @@ def selected_pixels(image, count, max_width, world_points=None):
                 return points
             if key in (8, 127) and points:
                 points.pop()
-            if key in (27, ord('q'), ord('Q')) or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+            # 只响应显式取消键；不再用 WND_PROP_VISIBLE 判断，某些桌面环境下点击后
+            # 该属性会短暂变为不可见，导致预览窗口被误关闭。
+            if key in (27, ord('q'), ord('Q')):
                 raise ValueError('已取消选点')
     finally:
         cv2.destroyAllWindows()

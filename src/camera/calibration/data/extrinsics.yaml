@@ -1,0 +1,14 @@
+%YAML:1.0
+---
+world_rvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ 3.1415926535897931e+00, 0., 0. ]
+world_tvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ 0., 0., 3. ]
+transform_direction: map_to_camera
+note: "synthetic extrinsic for pipeline smoke test: overhead camera at map origin +3m looking down"

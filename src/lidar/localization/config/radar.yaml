@@ -8,12 +8,27 @@ min_range: 0.1            # 盲区半径：距离雷达小于 0.1m 的噪点直�
 
 localization:
   input_topic: /ws_points_raw  # 原版对照：原 cloud_background.cpp 直接订阅 /ws_points_raw；话题相同，现可配置。
-  mode: fixed             # fixed: 直接用下面写死的外参；external: 等外部话题发一次初始化外参 | 原版对照：新增，原源码无固定外参/外部定位模式选择。
+  mode: fixed             # fixed: 用下面写死的外参；external: 等外部话题发一次外参；gicp: 配准到预建场地点云并自动求位姿 | 原版对照：T-DT 用 GICP 自动配准，见 gicp_* 参数。
   # 坐标转换公式：p_map = Rz(yaw) * Ry(pitch) * Rx(roll) * p_lidar + translation
   # translation 是雷达在场地里的 (x, y, z) 坐标，rotation_rpy_deg 是欧拉角 (roll, pitch, yaw)
   # 注意：下面全 0 只是占位演示，上真机前务必按实际安装位置改好！
   translation: [0.0, 0.0, 0.0]  # 原版对照：新增，原源码无 map 外参平移参数；不能从旧参数推导安装位置。
   rotation_rpy_deg: [0.0, 0.0, 0.0]  # 原版对照：新增，原源码无 map 外参旋转参数。
+  # ---- gicp 模式：参考 T-DT_Radar/src/lidar/localization ----
+  # 流程：积累 N 帧 -> 雷达坐标系按方位/俯仰保留最远点 -> 裁剪 -> 体素降采样
+  #       -> PCL GICP 配准到场地点云 -> fitness 达标后锁定 T_map_lidar 并发布 TF。
+  # gicp_map_pcd 为场地点云路径；相对路径按 et3_localization 包目录解析。
+  gicp_map_pcd: config/RM2026.pcd
+  gicp_accumulate_frames: 20     # 参与配准的点云帧数；10Hz 下约 2 秒
+  gicp_angular_grid_deg: 0.1     # 最远点栅格的角度分辨率，度
+  gicp_voxel_size: 0.1           # 源点云和目标点云的体素边长，米；0 表示不降采样
+  gicp_max_correspondence_distance: 1.0  # GICP 最大对应距离，米
+  gicp_fitness_threshold: 0.2    # 收敛判据；T-DT 原值 0.2
+  gicp_crop_min: [-1000.0, -1000.0, -1000.0]  # 雷达坐标系下的裁剪下限 (x,y,z)，米
+  gicp_crop_max: [1000.0, 1000.0, 1000.0]     # 雷达坐标系下的裁剪上限 (x,y,z)，米
+  # 可选的粗初值 T_map_lidar，避免雷达与场地点云相差过大时 GICP 不收敛。
+  gicp_initial_translation: [0.0, 0.0, 0.0]   # 雷达原点在 map 下的位置，米
+  gicp_initial_rpy_deg: [0.0, 0.0, 0.0]       # 雷达相对 map 的 roll/pitch/yaw，度
   background_duration: 4.0       # 开机后攒多久的点云来建静态背景（建议保证这几秒内场地里没人/车走动） | 原版对照：原 cloud_background.cpp: background_frames=40；10Hz 下约4s，但原按非空帧数，现按首帧至当前采集时间，非严格等价。
   background_min_frames: 5      # 至少攒够几帧才算建图完成，防止刚启动雷达断流导致背景没建全 | 原版对照：新增启动保护；原 background_frames=40 是完整采集帧数，不能直接改成此项的40。
   angular_grid_deg: 0.4         # 建背景时按角度分桶的网格大小，每个方向只留最远那个点（用来穿透偶尔挡路的障碍） | 原版对照：原 cloud_background.cpp: grid_size_deg=0.4，相同；旧 rad2deg 用 int 截断，新版用浮点换算，桶边界略有差异。
