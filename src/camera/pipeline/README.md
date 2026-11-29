@@ -42,6 +42,24 @@ export ET3_TENSORRT_LIBRARY_NVINFER_PLUGIN=/path/to/libnvinfer_plugin.so
 export ET3_TENSORRT_LIBRARY_NVONNXPARSER=/path/to/libnvonnxparser.so
 ```
 
+## ROS2 图像输入
+
+`camera.source` 选择图像源：
+
+```yaml
+camera:
+   source: "ros2"               # aravis | ros2
+   ros2_topic: "/camera_lidarstation"
+   ros2_message_type: "Image"   # Image 或 CompressedImage
+   ros2_qos: "best_effort"      # best_effort 或 reliable
+   ros2_wait_timeout_ms: 1000
+```
+
+- `source: "ros2"` 时不再打开海康相机，改为订阅 ROS2 图像话题；图像在宿主机转成 BGR 后进入同一套 YOLO/ByteTrack/PnP 流程。
+- 支持 `sensor_msgs/msg/Image`（`rgb8`/`bgr8`/`rgba8`/`bgra8`/`mono8`）和 `sensor_msgs/msg/CompressedImage`（JPEG/PNG）。
+- 宿主机需要 ROS 2 环境（当前机器为 Jazzy）。`scripts/camera-pipeline.sh` 会在编译和启动前 source `/opt/ros/$ROS_DISTRO/setup.bash`；若编译时找不到 `rclcpp`/`sensor_msgs`，只保留 Aravis 模式。
+- 话题端的图像分辨率应与标定文件一致（当前 1440×1080）；时间戳使用宿主系统时间写 `state.json`，与容器桥的超时判断保持一致。
+
 ## 标定与坐标约定
 
 `calibration.profile` 指向 `scripts/camera_calibration.py import` 生成的合并文件。约定：

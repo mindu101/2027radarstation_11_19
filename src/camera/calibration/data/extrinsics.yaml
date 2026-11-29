@@ -4,11 +4,11 @@ world_rvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 3.1415926535897931e+00, 0., 0. ]
+   data: [ 1.316809305586371, 1.316809305586371, -1.1359550768199898 ]
 world_tvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 0., 0., 3. ]
+   data: [ -7.5, -1.7071971227359197, 28.558457210748958 ]
 transform_direction: map_to_camera
-note: "synthetic extrinsic for pipeline smoke test: overhead camera at map origin +3m looking down"
+note: "from bevy_robomaster_simulator observer camera; map = official field metres (x 0..28 along +X, y 0..15 along -Z, z up, ground z=0), p_camera = R * p_map + t; camera centre (28.5, 7.5, 2.5)"

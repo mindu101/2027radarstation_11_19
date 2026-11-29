@@ -18,6 +18,7 @@
 #include "common.hpp"
 #include "dashboard.hpp"
 #include "inferer.hpp"
+#include "ros2_image_source.hpp"
 
 // 来源：radar_station/src/main.cpp 的全局定义；inferer 的静态成员只在原 main.cpp 中定义，
 // 本工程没有单独的全局变量文件，因此在这里一并给出定义。
@@ -230,31 +231,76 @@ int main(int argc, char** argv) {
         return 1;
     }
     const unsigned int wait_timeout_ms = read_optional<int>(camera_settings, "wait_timeout_ms", 2);
+    // 图像源：aravis 为宿主机海康相机，ros2 为订阅 ROS2 图像话题。
+    const std::string image_source =
+        read_optional<std::string>(camera_settings, "source", "aravis");
+    const std::string ros2_topic =
+        read_optional<std::string>(camera_settings, "ros2_topic", "/camera_lidarstation");
+    const std::string ros2_message_type =
+        read_optional<std::string>(camera_settings, "ros2_message_type", "Image");
+    const std::string ros2_qos =
+        read_optional<std::string>(camera_settings, "ros2_qos", "best_effort");
+    const unsigned int ros2_wait_timeout_ms =
+        read_optional<int>(camera_settings, "ros2_wait_timeout_ms", 1000);
+    const bool use_ros2 = image_source == "ros2";
 
-    // 只保留海康相机（Aravis）入口；serial_number 为空时按索引打开。
-    std::string serial_number;
-    camera_settings["serial_number"] >> serial_number;
-    const int camera_index = read_optional<int>(camera_settings, "index", 0);
-    camera::aravis camera_handle;
-    // 设备暂时未插或权限不足时 aravis::open 会抛异常；这里必须捕获后重试，
-    // 否则启动脚本只能看到一个已经崩溃的进程。
-    while (!camera_handle.isopened()) {
-        try {
-            if (serial_number.empty())
-                camera_handle.open(static_cast<size_t>(camera_index));
-            else
-                camera_handle.open(serial_number.c_str());
-        } catch (const std::exception& error) {
-            std::cerr << "无法打开海康相机：" << error.what() << "，1 秒后重试." << std::endl;
+    std::unique_ptr<camera::aravis> camera_handle;
+#ifdef ET3_HAVE_ROS2
+    std::unique_ptr<Ros2ImageSource> ros2_source;
+#endif
+    cv::Mat first_image;
+    int64_t first_timestamp_ms = 0;
+    int width = 0;
+    int height = 0;
+
+    if (use_ros2) {
+#ifdef ET3_HAVE_ROS2
+        rclcpp::init(argc, argv);
+        ros2_source = std::make_unique<Ros2ImageSource>(ros2_topic, ros2_message_type, ros2_qos);
+        if (!ros2_source->wait(first_image, first_timestamp_ms, ros2_wait_timeout_ms)) {
+            std::cerr << "ROS2 图像话题 " << ros2_topic << " 在 " << ros2_wait_timeout_ms
+                      << " ms 内没有收到图像." << std::endl;
+            rclcpp::shutdown();
+            return 2;
         }
-        if (!camera_handle.isopened())
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-    }
-    apply_camera_settings(camera_handle, camera_settings);
-    std::cerr << "相机句柄: " << camera_handle.get_handle() << std::endl;
-    const auto [width, height] = camera_dimensions(camera_handle);
-    if (width <= 0 || height <= 0) {
-        std::cerr << "无法读取相机分辨率." << std::endl;
+        width = first_image.cols;
+        height = first_image.rows;
+#else
+        std::cerr << "相机流程未编译 ROS2 支持，无法使用 camera.source=ros2；"
+                     "请安装 rclcpp/sensor_msgs 后重新编译." << std::endl;
+        return 2;
+#endif
+    } else if (image_source == "aravis") {
+        // serial_number 为空时按索引打开。
+        std::string serial_number;
+        camera_settings["serial_number"] >> serial_number;
+        const int camera_index = read_optional<int>(camera_settings, "index", 0);
+        camera_handle = std::make_unique<camera::aravis>();
+        // 设备暂时未插或权限不足时 aravis::open 会抛异常；这里必须捕获后重试，
+        // 否则启动脚本只能看到一个已经崩溃的进程。
+        while (!camera_handle->isopened()) {
+            try {
+                if (serial_number.empty())
+                    camera_handle->open(static_cast<size_t>(camera_index));
+                else
+                    camera_handle->open(serial_number.c_str());
+            } catch (const std::exception& error) {
+                std::cerr << "无法打开海康相机：" << error.what() << "，1 秒后重试." << std::endl;
+            }
+            if (!camera_handle->isopened())
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+        apply_camera_settings(*camera_handle, camera_settings);
+        std::cerr << "相机句柄: " << camera_handle->get_handle() << std::endl;
+        const auto dimensions = camera_dimensions(*camera_handle);
+        width = dimensions.first;
+        height = dimensions.second;
+        if (width <= 0 || height <= 0) {
+            std::cerr << "无法读取相机分辨率." << std::endl;
+            return 2;
+        }
+    } else {
+        std::cerr << "camera.source 只能是 aravis 或 ros2." << std::endl;
         return 2;
     }
 
@@ -285,7 +331,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     // aravis::start() 返回 0 表示成功、非 0 表示失败，与参考工程 start_camera 的语义一致。
-    if (camera_handle.start() != 0) {
+    if (camera_handle && camera_handle->start() != 0) {
         std::cerr << "相机启动失败 [" << (camera::aravis::last_error ? camera::aravis::last_error->code : 0)
                   << "]" << std::endl;
         return 2;
@@ -301,14 +347,33 @@ int main(int argc, char** argv) {
                            : bayer_conversion == "BayerGR" ? cv::COLOR_BayerGR2BGR
                            : bayer_conversion == "BayerGB" ? cv::COLOR_BayerGB2BGR
                                                             : cv::COLOR_BayerBG2BGR;
+    bool first_frame_pending = !first_image.empty();
     while (running) {
-        const auto [raw, timestamp] = grabMatTime(camera_handle, wait_timeout_ms);
-        if (raw.empty()) {
-            std::cerr << "相机取帧超时." << std::endl;
-            continue;
-        }
         cv::Mat image;
-        cv::cvtColor(raw, image, bayer_code);
+        if (first_frame_pending) {
+            image = std::move(first_image);
+            first_frame_pending = false;
+            std::cerr << "ROS2 首帧: " << image.cols << "x" << image.rows
+                      << " timestamp " << first_timestamp_ms << std::endl;
+        } else if (use_ros2) {
+#ifdef ET3_HAVE_ROS2
+            int64_t image_timestamp_ms = 0;
+            if (!ros2_source->wait(image, image_timestamp_ms, ros2_wait_timeout_ms)) {
+                std::cerr << "ROS2 图像超时." << std::endl;
+                continue;
+            }
+#else
+            std::cerr << "相机流程未编译 ROS2 支持." << std::endl;
+            break;
+#endif
+        } else {
+            const auto [raw, timestamp] = grabMatTime(*camera_handle, wait_timeout_ms);
+            if (raw.empty()) {
+                std::cerr << "相机取帧超时." << std::endl;
+                continue;
+            }
+            cv::cvtColor(raw, image, bayer_code);
+        }
         if (!undistort_map_x.empty()) {
             cv::Mat undistorted;
             cv::remap(image, undistorted, undistort_map_x, undistort_map_y, cv::INTER_LINEAR);
@@ -335,7 +400,13 @@ int main(int argc, char** argv) {
                      static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms);
         std::cerr << "Cycle: " << frame_delta.count() << "ms" << std::endl;
     }
-    camera_handle.stop();
+    if (camera_handle) camera_handle->stop();
+#ifdef ET3_HAVE_ROS2
+    if (ros2_source) {
+        rclcpp::shutdown();
+        ros2_source.reset();
+    }
+#endif
     std::cout << "相机流程已停止." << std::endl;
     return 0;
 }

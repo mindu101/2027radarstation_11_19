@@ -18,10 +18,12 @@ world_rvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 3.1415926535897931e+00, 0., 0. ]
+   data: [ 1.3168093055863710e+00, 1.3168093055863710e+00,
+       -1.1359550768199898e+00 ]
 world_tvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 0., 0., 3. ]
+   data: [ -7.5000000000000000e+00, -1.7071971227359197e+00,
+       2.8558457210748958e+01 ]
 transform_direction: map_to_camera

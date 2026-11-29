@@ -4,7 +4,7 @@
 map_frame: map
 # camera_lidar: 相机 + 雷达（+ 可选无线电）；camera_radio: 相机 + 无线电，不使用雷达。
 # 修改此值后重新运行 ./start.sh，一键入口会切换到对应链路。
-input_mode: camera_lidar
+input_mode: camera_radio
 publish_period_seconds: 0.05          # 融合结果发布周期
 prediction_horizon_seconds: 0.4       # 相机/激光雷达位置的前向预测时长（T-DT 原值）
 radio_uses_latest_measurement_directly: true  # 无线电有效时直接使用最新实测位置

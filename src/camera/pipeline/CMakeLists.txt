@@ -80,5 +80,17 @@ target_link_libraries(et3_camera_pipeline PRIVATE
     ${CUDA_LIBRARIES}
 )
 
+# 可选 ROS 2 图像输入（camera.source=ros2）。宿主机的 ROS 2 环境由
+# scripts/camera-pipeline.sh 在编译/启动前 source；找不到时只保留 Aravis 模式。
+find_package(rclcpp QUIET)
+find_package(sensor_msgs QUIET)
+if(rclcpp_FOUND AND sensor_msgs_FOUND)
+    target_compile_definitions(et3_camera_pipeline PRIVATE ET3_HAVE_ROS2=1)
+    target_link_libraries(et3_camera_pipeline PRIVATE rclcpp::rclcpp ${sensor_msgs_TARGETS})
+    message(STATUS "ROS2 image input enabled")
+else()
+    message(STATUS "ROS2 image input disabled (rclcpp/sensor_msgs not found)")
+endif()
+
 install(TARGETS et3_camera_pipeline RUNTIME DESTINATION bin)
 install(DIRECTORY config DESTINATION share/et3_camera_pipeline)

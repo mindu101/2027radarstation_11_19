@@ -302,6 +302,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 ```
 
 - 相机进程在独立会话中运行，关闭启动终端后仍存活。
+- `camera.source` 可在 `src/camera/pipeline/config/camera_pipeline.yaml` 选择 `aravis`（海康相机）或 `ros2`（订阅 `/camera_lidarstation`，消息类型默认 `sensor_msgs/msg/Image`）；ROS2 模式需要宿主机有 `rclcpp`/`sensor_msgs` 环境。
 - `start` 最多等待 45 秒（`ET3_CAMERA_READY_TIMEOUT` 可改）直到 `state.json` 序号变化；失败会停止进程并打印本次日志。
 - 空场时 `state.json` 的 `targets` 为空、`observation_timestamp_ms` 保持 0，这是正常的；桥会发布空观测数组。
 - 日志：`.logs/camera/pipeline.log`；快照：`.logs/camera/state.json`。

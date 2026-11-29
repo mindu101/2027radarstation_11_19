@@ -4,6 +4,19 @@
 # 容器内的 et3_camera_bridge 再转成 ROS 观测话题。
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# 相机流程在宿主机运行；ROS2 图像输入（camera.source=ros2）需要 rclcpp/sensor_msgs 的
+# 编译与运行环境。这里在构建和启动前 source 当前 ROS 2 发行版，不改变 Aravis 模式。
+if [[ -n "${ROS_DISTRO:-}" && -f "/opt/ros/${ROS_DISTRO}/setup.bash" ]]; then
+  set +u
+  # shellcheck disable=SC1090
+  source "/opt/ros/${ROS_DISTRO}/setup.bash"
+  set -u
+elif [[ -f /opt/ros/jazzy/setup.bash ]]; then
+  set +u
+  # shellcheck disable=SC1091
+  source /opt/ros/jazzy/setup.bash
+  set -u
+fi
 source_dir="$root/src/camera/pipeline"
 build_dir="$root/.cache/camera_pipeline"
 binary="$build_dir/et3_camera_pipeline"
