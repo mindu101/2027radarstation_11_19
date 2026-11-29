@@ -1,0 +1,17 @@
+<launch>
+  <arg name="radio_device" default="/dev/ttyUSB0"/>
+  <arg name="referee_device" default="/dev/ttyUSB1"/>
+  <group ns="radar">
+    <node pkg="et3_serial_receiver" type="serial_receiver.py" name="radio" required="true">
+      <rosparam file="$(find et3_serial_receiver)/config/radio.yaml"/>
+      <param name="device" value="$(arg radio_device)"/>
+    </node>
+    <node pkg="et3_serial_receiver" type="referee_link.py" name="referee_link" required="true">
+      <rosparam file="$(find et3_serial_receiver)/config/referee_map.yaml"/>
+      <param name="device" value="$(arg referee_device)"/>
+      <param name="enable_decisions" value="false"/>
+      <param name="enable_sentry_positions" value="false"/>
+    </node>
+  </group>
+  <include file="$(find et3_fusion)/launch/fusion.launch"/>
+</launch>

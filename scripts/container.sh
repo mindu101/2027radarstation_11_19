@@ -69,16 +69,37 @@ case "${1:-}" in
       exec bash --norc
     '
     ;;
-  test)
+  test-serial-live)
+    shift
+    for device in "${ET3_RADIO_TTY:-}" "${ET3_REFEREE_TTY:-}"; do
+      if [[ ! -c "$device" ]]; then
+        echo '请用 ET3_RADIO_TTY 和 ET3_REFEREE_TTY 指定两个真实串口；可用 ls -l /dev/serial/by-id/ 查看。' >&2
+        exit 2
+      fi
+      if command -v fuser >/dev/null && fuser -s "$device"; then
+        echo "串口正在使用：$device。请先结束占用它的节点。" >&2
+        exit 2
+      fi
+    done
+    exec "${compose[@]}" run --rm --no-deps -T et3 bash -lc '
+      set -e
+      source /opt/ros/noetic/setup.bash
+      source /work/et3_ws/devel/setup.bash
+      exec python3 /work/et3_ws/tests/serial_live.py "$@"
+    ' et3-serial-live "$@"
+    ;;
+  test|test-serial)
+    test_script=tests/integration.py
+    if [[ "$1" == test-serial ]]; then test_script=tests/serial_io.py; fi
     "${compose[@]}" up -d et3
     "${compose[@]}" exec -T et3 bash -lc '
       set -e
       source /opt/ros/noetic/setup.bash
       source /work/et3_ws/devel/setup.bash
       cd /work/et3_ws
-      exec python3 tests/integration.py
-    '
+      exec python3 "$1"
+    ' et3-test "$test_script"
     ;;
   stop) "${compose[@]}" stop camera et3 ;;
-  *) echo "Usage: $0 {build|launch [rviz:=true ...]|camera|camera-stop|shell|test|stop}"; exit 2 ;;
+  *) echo "Usage: $0 {build|launch [rviz:=true ...]|camera|camera-stop|shell|test|test-serial|test-serial-live [--timeout 秒]|stop}"; exit 2 ;;
 esac

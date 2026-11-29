@@ -15,7 +15,7 @@ from et3_serial_receiver import referee_protocol as proto
 from et3_serial_receiver.msg import (ArmorFortify, MatchResult, MatchStatus,
                                      RadioPassword, RefereeState,
                                      RobotInteraction)
-from et3_serial_receiver.protocol import open_serial_port
+from et3_serial_receiver.protocol import header_checksum, open_serial_port
 from et3_vision_interface.msg import FusionTargetArray, MatchInfo
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -117,6 +117,7 @@ class RefereeLink:
         self.sequence = 0
         self.descriptor = None
         self.next_connection = 0.0
+        self.minimap_frames_written = 0
         self.received_frames = 0
         self.unsupported_commands = set()
 
@@ -281,7 +282,10 @@ class RefereeLink:
                 return
             length = int.from_bytes(self.pending_bytes[1:3], 'little')
             frame_length = 9 + length
-            if length > 118 or len(self.pending_bytes) < frame_length:
+            if length > 118 or header_checksum(self.pending_bytes[:4]) != self.pending_bytes[4]:
+                del self.pending_bytes[0]
+                continue
+            if len(self.pending_bytes) < frame_length:
                 return
             frame = bytes(self.pending_bytes[:frame_length])
             decoded = proto.decode_frame(frame)
@@ -368,6 +372,7 @@ class RefereeLink:
             status.level, status.message = DiagnosticStatus.OK, 'connected'
         status.values = [
             KeyValue('received_frames', str(self.received_frames)),
+            KeyValue('minimap_frames_written', str(self.minimap_frames_written)),
             KeyValue('robot_id', str(self.robot_id)),
             KeyValue('self_color', str(self.self_color)),
             KeyValue('vulnerated', str(self.vulnerated)),
@@ -543,8 +548,8 @@ class RefereeLink:
                 if now >= next_report:
                     coordinates = self.field_coordinates()
                     self.draw_markers(coordinates)
-                    if coordinates is not None:
-                        self.send(proto.build_minimap(coordinates, self.sequence))
+                    if coordinates is not None and self.send(proto.build_minimap(coordinates, self.sequence)):
+                        self.minimap_frames_written += 1
                     next_report = now + self.report_period
                 if now >= next_command:
                     self.send_radar_command()

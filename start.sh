@@ -3,6 +3,15 @@
 # 实机一键启动。复用原驱动；所有 ROS 命令、编译与检查仍在 Noetic 容器内执行。
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# 由 fusion.yaml 的 input_mode 选择链路：camera_radio 走相机+无线电，不启动雷达。
+PIPELINE_MODE=$(/usr/bin/python3 -c 'import sys,yaml
+try:
+    print(yaml.safe_load(open(sys.argv[1])).get("input_mode", "camera_lidar"))
+except Exception:
+    print("camera_lidar")' "$ROOT/src/fusion/kalman_filter/config/fusion.yaml")
+if [[ "$PIPELINE_MODE" == "camera_radio" ]]; then
+  exec "$ROOT/scripts/start-camera-radio.sh" "$@"
+fi
 RADAR_ROOT=${ET3_RADAR_DOCKER:-/home/mindu/radar/radar_docker}
 export LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)
 export ET3_ROS_MASTER_URI=http://127.0.0.1:11321

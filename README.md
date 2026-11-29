@@ -27,6 +27,8 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 单串口独立启动 | 已实现 | 无线电/裁判口分别挂载、分别启停 |
 | 相机桥未知类别 | 已实现 | `class_id=-1` 可序列化；共有类别 254 返回未知 |
 | 相机-激光雷达-无线电融合 | 已实现 | 无线电 → 相机+激光雷达 → 仅相机/仅雷达；合成测试通过 |
+| 链路模式切换 | 已实现 | `fusion.yaml input_mode: camera_lidar / camera_radio`；`start.sh` 自动选择 |
+| 相机+无线电模式 | 已实现 | 无雷达链路；无线电优先，相机回退；`camera_radio.launch` |
 | RViz 显示 | 已实现 | 激光雷达、相机观测、融合结果标记 |
 | 裁判 `0x0305` 小地图上报 | 已实现 | 从融合结果反变换到官方赛场坐标；精确字节测试通过 |
 | 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
@@ -52,7 +54,7 @@ src/
 │   ├── pipeline/              # 宿主 C++：Aravis + YOLO + ByteTrack + PnP
 │   │   ├── config/camera_pipeline.yaml
 │   │   ├── include/ src/ third_party/ models/
-│   ├── bridge/                # 容器 ROS 桥：state.json → 相机观测
+│   ├── bridge/                # 容器桥：state.json → 相机观测；camera_radio.launch
 │   └── calibration/           # 内/外参标定工具
 │       ├── config/laboratory.yaml
 │       └── data/              # intrinsics / extrinsics / 合并 profile
@@ -132,6 +134,23 @@ cd /home/mindu/ET3_CA016
 ./start.sh --no-camera         # 只跑激光雷达
 ./start.sh restart --no-build  # 不重新编译，重启并重采背景
 ```
+
+### 链路模式
+
+`src/fusion/kalman_filter/config/fusion.yaml`：
+
+```yaml
+input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
+# input_mode: camera_radio # 相机 + 无线电，无雷达；无线电优先
+```
+
+修改后直接运行 `./start.sh`：
+
+- `camera_lidar`：原雷达链路；
+- `camera_radio`：不启动雷达驱动和定位/前景/聚类/跟踪，启动 `camera_radio.launch`（相机桥 + 串口 + 融合）；也可直接运行
+  `./scripts/start-camera-radio.sh [start|restart|stop|status]`。
+- 无线电有效时融合优先使用无线电，过期/缺失时使用相机。
+- 日志：`.logs/live/camera_radio.log`；RViz 配置：`src/camera/bridge/rviz/camera_radio.rviz`。
 
 分开调试：
 
@@ -261,7 +280,7 @@ rostopic echo /radar/localization/gicp_aligned
 | `src/camera/pipeline/config/camera_pipeline.yaml` | 相机采集、模型、标定文件、输出目录 |
 | `src/camera/calibration/config/laboratory.yaml` | 棋盘、内参、外参参考点、自动拍摄参数 |
 | `src/camera/bridge/config/camera_bridge.yaml` | `state.json` 路径、类别映射、超时 |
-| `src/fusion/kalman_filter/config/fusion.yaml` | 来源超时、漏检帧数、融合门限、场地到 map 变换 |
+| `src/fusion/kalman_filter/config/fusion.yaml` | `input_mode`、来源超时、漏检帧数、融合门限、场地到 map 变换 |
 | `src/radio/serial_receiver/config/radio.yaml` | 只读无线电设备、波特率、重连、诊断 |
 | `src/radio/serial_receiver/config/referee_map.yaml` | `referee_link` 裁判设备、场地变换、上报周期与决策阈值 |
 | `docker/compose.yaml`、`docker/serial-radio.compose.yaml`、`docker/serial-referee.compose.yaml` | 容器与独立串口挂载 |
@@ -292,6 +311,7 @@ rostopic echo /radar/localization/gicp_aligned
 - 雷达内部 KF 开启/关闭两种模式都能确认并发布轨迹；
 - 相机桥类别映射与快照超时；
 - 融合优先级、来源超时、连续漏检帧数；
+- `camera_radio` 模式忽略激光雷达轨迹、无线电优先于相机；
 - 融合结果 `0x0305` 精确字节上报；
 - 裁判下行 `0x0003/0x0105/0x020C/0x020E` 汇总到 `RefereeState`；
 - 计时易伤触发后发送 `0x0121`，`0x0A06` 密钥与装甲加固请求进入后续 `0x0121`；

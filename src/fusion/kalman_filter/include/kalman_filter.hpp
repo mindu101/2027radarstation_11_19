@@ -55,6 +55,7 @@ struct LidarAssociationState {
 
 struct FusionParameters {
     std::string map_frame = "map";
+    std::string input_mode = "camera_lidar";  // camera_lidar 或 camera_radio
     double publish_period_seconds = 0.05;
     double prediction_horizon_seconds = 0.4;
     bool radio_uses_latest_measurement_directly = true;

@@ -1083,6 +1083,90 @@ try:
     finally:
         stop(vote_node)
 
+    # camera_radio 模式：相机+无线电，不订阅/不使用激光雷达，无线电优先。
+    rospy.set_param('/qa_fusion_radio/fusion', {
+        'input_mode': 'camera_radio',
+        'publish_period_seconds': .02, 'prediction_horizon_seconds': 0.,
+        'radio_uses_latest_measurement_directly': True,
+        'radio_observation_timeout_seconds': .2, 'camera_observation_timeout_seconds': .5,
+        'lidar_observation_timeout_seconds': .5,
+        'radio_maximum_missed_frames': 2, 'camera_maximum_missed_frames': 5,
+        'lidar_maximum_missed_frames': 5,
+        'lidar_camera_time_window_seconds': .2, 'lidar_camera_gate_meters': .9,
+        'association_history_length': 20,
+        'process_noise_position': 10., 'process_noise_velocity': 100.,
+        'initial_position_variance': 1., 'initial_velocity_variance': 9.,
+        'camera_measurement_variance': 1., 'lidar_measurement_variance': .25,
+        'radio_measurement_variance': .25, 'maximum_prediction_interval_seconds': .5,
+        'default_self_color': 2, 'mirror_when_self_blue': True,
+        'field_length_m': 28., 'field_width_m': 15.,
+        'field_to_map_yaw_deg': 0., 'field_to_map_x_m': 0., 'field_to_map_y_m': 0.,
+        'ignored_sentinel_x_cm': 2800, 'ignored_sentinel_y_cm': 1500,
+        'robot_numbers': [1, 2, 3, 4, 5, 7],
+    })
+    radio_only_output = watch('/qa_fusion_radio/fusion/targets', FusionTargetArray)
+    radio_only_camera = rospy.Publisher('/qa_fusion_radio/camera/observations',
+                                        CameraObservationArray, queue_size=2)
+    radio_only_lidar = rospy.Publisher('/qa_fusion_radio/tracks', TargetStateArray,
+                                       queue_size=2)
+    radio_only_radio = rospy.Publisher('/qa_fusion_radio/radio/position', Position,
+                                       queue_size=2)
+    radio_only_match = rospy.Publisher('/qa_fusion_radio/radio/match_info', MatchInfo,
+                                       queue_size=1)
+    radio_only_node = start(['rosrun', 'et3_fusion', 'fusion',
+                             '__ns:=/qa_fusion_radio'], 'fusion_camera_radio')
+    try:
+        wait(lambda: radio_only_camera.get_num_connections() > 0
+             and radio_only_radio.get_num_connections() > 0
+             and radio_only_match.get_num_connections() > 0,
+             what='camera_radio fusion subscribers')
+        info = MatchInfo(); info.self_color = 2; info.match_time = 0
+        for _ in range(3):
+            radio_only_match.publish(info); time.sleep(.03)
+
+        def radio_target(slot):
+            for message in reversed(radio_only_output):
+                for item in message.targets:
+                    if item.target_id == slot:
+                        return item
+            return None
+
+        camera_array = CameraObservationArray()
+        camera_array.header.stamp = rospy.Time.now(); camera_array.header.frame_id = 'map'
+        observation = CameraObservation()
+        observation.header.stamp = camera_array.header.stamp
+        observation.side = 0; observation.robot_id = 2; observation.class_id = 1
+        observation.x_m = 5.; observation.y_m = 0.; observation.confidence = .9
+        observation.position_valid = True
+        camera_array.observations.append(observation)
+        radio_only_camera.publish(camera_array)
+        wait(lambda: radio_target(1) and radio_target(1).source == 3,
+             what='camera fallback in camera_radio mode')
+
+        # 激光雷达轨迹在 camera_radio 模式下不应参与融合。
+        lidar_array = TargetStateArray()
+        lidar_array.header.stamp = rospy.Time.now(); lidar_array.header.frame_id = 'map'
+        lidar_track = TargetState(); lidar_track.id = 91
+        lidar_track.position.x = 5.; lidar_track.position.y = 0.
+        lidar_track.last_seen = lidar_array.header.stamp; lidar_track.last_source = 1
+        lidar_track.predicted = False
+        lidar_array.targets.append(lidar_track)
+        radio_only_lidar.publish(lidar_array)
+        time.sleep(.15)
+        check(radio_target(1).source == 3,
+              'camera_radio mode ignores lidar tracks')
+
+        position = Position(); position.header.stamp = rospy.Time.now()
+        position.x_cm = [0] * 6; position.y_cm = [0] * 6
+        position.x_cm[1] = 900; position.y_cm[1] = 0
+        radio_only_radio.publish(position)
+        wait(lambda: radio_target(1) and radio_target(1).source == 1,
+             what='radio priority in camera_radio mode')
+        check(radio_target(1).x_m > 8.5,
+              'camera_radio mode uses radio position before camera')
+    finally:
+        stop(radio_only_node)
+
     # 雷达内部 KF 开关：true/false 都必须能启动、确认并发布轨迹。
     def run_tracker_test(namespace, use_internal_kf):
         rospy.set_param('/' + namespace + '/map_frame', 'map')

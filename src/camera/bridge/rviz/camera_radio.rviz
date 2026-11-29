@@ -1,0 +1,42 @@
+# 来源：本工程 RViz 配置；相机+无线电模式没有激光雷达点云，只显示网格和融合标记。
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+  - Class: rviz/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: map
+    Background Color: 30; 34; 42
+    Frame Rate: 30
+  Displays:
+    - Class: rviz/Grid
+      Name: Ground grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 30
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz/MarkerArray
+      Name: Fused targets
+      Enabled: true
+      Marker Topic: /radar/fusion/markers
+      Queue Size: 10
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Distance: 12
+      Pitch: 0.7
+      Yaw: 0.6
+      Focal Point:
+        X: 0
+        Y: 5
+        Z: 0
+  Tools:
+    - Class: rviz/Interact
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+Window Geometry:
+  Width: 1280
+  Height: 800

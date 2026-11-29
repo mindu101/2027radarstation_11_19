@@ -13,7 +13,10 @@ def find_pipeline_process_ids():
         try:
             arguments = path.read_bytes().decode().rstrip('\0').split('\0')
             is_roslaunch = any(Path(argument).name == 'roslaunch' for argument in arguments)
-            launches_radar_package = 'et3_localization' in arguments and 'radar.launch' in arguments
+            launches_radar_package = (
+                ('et3_localization' in arguments and 'radar.launch' in arguments)
+                or ('et3_camera_bridge' in arguments and 'camera_radio.launch' in arguments)
+            )
             has_other_namespace = any(
                 argument.startswith('namespace:=') and argument != 'namespace:=radar'
                 for argument in arguments

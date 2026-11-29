@@ -66,9 +66,13 @@ FusionNode::FusionNode(ros::NodeHandle& node_handle, ros::NodeHandle& private_ha
     self_color_ = parameters_.default_self_color;
     field_to_map_yaw_radians_ = parameters_.field_to_map_yaw_deg * M_PI / 180.0;
 
-    lidar_subscriber_ = node_handle.subscribe("tracks", 5, &FusionNode::lidar_callback, this);
     camera_subscriber_ =
         node_handle.subscribe("camera/observations", 5, &FusionNode::camera_callback, this);
+    // camera_radio 模式不使用激光雷达；相机+雷达模式保留雷达订阅。
+    if (parameters_.input_mode != "camera_radio") {
+        lidar_subscriber_ =
+            node_handle.subscribe("tracks", 5, &FusionNode::lidar_callback, this);
+    }
     radio_subscriber_ =
         node_handle.subscribe("radio/position", 5, &FusionNode::radio_callback, this);
     match_info_subscriber_ =
@@ -94,6 +98,10 @@ void FusionNode::load_parameters(const ros::NodeHandle& private_handle) {
     };
 
     private_handle.param<std::string>("map_frame", parameters_.map_frame, parameters_.map_frame);
+    private_handle.param<std::string>("input_mode", parameters_.input_mode, parameters_.input_mode);
+    if (parameters_.input_mode != "camera_lidar"
+        && parameters_.input_mode != "camera_radio")
+        throw std::runtime_error("input_mode 必须是 camera_lidar 或 camera_radio");
     read_double("publish_period_seconds", parameters_.publish_period_seconds);
     read_double("prediction_horizon_seconds", parameters_.prediction_horizon_seconds);
     read_bool("radio_uses_latest_measurement_directly",
@@ -149,7 +157,9 @@ void FusionNode::load_parameters(const ros::NodeHandle& private_handle) {
         || !(parameters_.lidar_camera_time_window_seconds >= 0.0))
         throw std::runtime_error("融合时间参数必须为正数");
 
-    ROS_INFO_STREAM("fusion: radio timeout " << parameters_.radio_observation_timeout_seconds
+    ROS_INFO_STREAM("fusion: mode " << parameters_.input_mode
+                                     << ", radio timeout "
+                                     << parameters_.radio_observation_timeout_seconds
                                              << " s, camera timeout "
                                              << parameters_.camera_observation_timeout_seconds
                                              << " s, lidar timeout "
@@ -429,7 +439,7 @@ void FusionNode::publish_timer_callback(const ros::TimerEvent&) {
             target.camera.valid
             && camera_observation_age_seconds <= parameters_.camera_observation_timeout_seconds;
         const bool lidar_valid =
-            target.lidar.valid
+            parameters_.input_mode != "camera_radio" && target.lidar.valid
             && lidar_observation_age_seconds <= parameters_.lidar_observation_timeout_seconds;
 
         et3_vision_interface::FusionTarget output;

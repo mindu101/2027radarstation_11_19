@@ -9,4 +9,7 @@
   <buildtool_depend>catkin</buildtool_depend>
   <depend>rospy</depend>
   <depend>et3_vision_interface</depend>
+  <exec_depend>et3_fusion</exec_depend>
+  <exec_depend>et3_serial_receiver</exec_depend>
+  <exec_depend>et3_localization</exec_depend>
 </package>

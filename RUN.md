@@ -13,11 +13,18 @@ cd /home/mindu/ET3_CA016
 
 ## 1. 快速开始
 
-只有相机和激光雷达、没有串口时：
+链路模式由 `src/fusion/kalman_filter/config/fusion.yaml` 的 `input_mode` 决定：
+
+```yaml
+input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
+# input_mode: camera_radio # 相机 + 无线电，无雷达；无线电优先
+```
+
+修改后直接运行 `./start.sh`，入口会自动选择对应链路。
 
 ```bash
 ./scripts/container.sh build     # 第一次或改 C++ 后
-./start.sh                       # 雷达 + 相机 + 融合 + RViz
+./start.sh                       # 按 YAML 模式启动
 ./start.sh status                # 查看状态
 ./start.sh stop                  # 停止本工程链路（保留驱动）
 ```
@@ -239,6 +246,49 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 ---
 
+## 4.1 链路模式切换（YAML）
+
+`src/fusion/kalman_filter/config/fusion.yaml`：
+
+| `input_mode` | 启动内容 | 说明 |
+| --- | --- | --- |
+| `camera_lidar` | 雷达驱动 + 定位/前景/聚类/跟踪 + 相机桥 + 串口 + 融合 | 默认；雷达和相机共同参与 |
+| `camera_radio` | 相机桥 + 串口 + 融合（无雷达、无驱动、无背景采集） | 无线电有效时优先；否则使用相机 |
+
+切换后重新运行：
+
+```bash
+./start.sh
+```
+
+`start.sh` 会读取该字段：
+- `camera_lidar`：走原来的雷达链路；
+- `camera_radio`：转交 `scripts/start-camera-radio.sh`，不检查雷达网卡/驱动/点云。
+
+### camera_radio 模式
+
+```bash
+./start.sh                       # 自动选择
+./start.sh --headless
+./start.sh restart --no-build
+./start.sh status
+./start.sh stop
+```
+
+等价的独立入口：
+
+```bash
+./scripts/start-camera-radio.sh [start|restart|stop|status] [--headless] [--no-build]
+```
+
+- 串口节点仍按 `ET3_RADIO_TTY` / `ET3_REFEREE_TTY` 决定是否启动；都不设置时是纯相机链路。
+- 融合优先级：无线电 > 相机。无线电缺失/过期时回退到相机。
+- 相机类别到阵营的映射仍由 `camera_bridge.yaml` 决定；无线电槽位需要己方颜色，颜色来自 `0x0201`（无线电或裁判口），或 `fusion.yaml` / `camera_bridge.yaml` 的 `default_self_color`。没有裁判颜色时，把两处 `default_self_color` 设为 `0`（蓝）或 `2`（红）。
+- 相机单帧 JPEG 快照在 `.logs/camera/frame-*.jpg`，可用于和融合标记对照。
+- RViz 使用 `src/camera/bridge/rviz/camera_radio.rviz`，显示网格和 `/radar/fusion/markers`。
+- 日志：`.logs/live/camera_radio.log`；编译日志：`.logs/live/camera_radio_build.log`。
+- 不启动 `localization/foreground/cluster/kalman`，因此 `/ws_points_raw`、`/radar/tracks`、`/radar/localization/*` 不会出现；融合只输出 `SOURCE_RADIO` 或 `SOURCE_CAMERA`。
+
 ## 5. 分开调试
 
 ### 5.1 宿主相机流程
@@ -430,7 +480,9 @@ rostopic echo /radar/referee_link/status
 
 | 路径 | 内容 |
 | --- | --- |
-| `.logs/live/launch.log` | 一键启动的 ROS 日志 |
+| `.logs/live/launch.log` | 相机+雷达模式的一键启动日志 |
+| `.logs/live/camera_radio.log` | 相机+无线电模式的 ROS 日志 |
+| `.logs/live/camera_radio_build.log` | 相机+无线电模式的容器编译日志 |
 | `.logs/live/build.log` | 一键启动的容器编译日志 |
 | `.logs/camera/pipeline.log` | 宿主相机流程日志 |
 | `.logs/camera/state.json` | 相机检测快照 |
@@ -447,7 +499,7 @@ rostopic echo /radar/referee_link/status
 | `src/camera/pipeline/config/camera_pipeline.yaml` | 相机序列号/曝光/帧率、标定文件、模型、输出目录、`projection_point` |
 | `src/camera/calibration/config/laboratory.yaml` | 棋盘、内参、外参参考点、自动拍摄参数 |
 | `src/camera/bridge/config/camera_bridge.yaml` | `state.json` 路径、类别映射、超时 |
-| `src/fusion/kalman_filter/config/fusion.yaml` | 来源超时、漏检帧数、融合门限、场地到 map |
+| `src/fusion/kalman_filter/config/fusion.yaml` | `input_mode`（camera_lidar/camera_radio）、来源超时、漏检帧数、融合门限、场地到 map |
 | `src/radio/serial_receiver/config/radio.yaml` | 无线电设备、波特率、重连、诊断 |
 | `src/radio/serial_receiver/config/referee_map.yaml` | 裁判链路设备、场地变换、上报周期、决策阈值 |
 
@@ -468,7 +520,7 @@ rostopic echo /radar/referee_link/status
 
 当前通过标准：
 
-- 集成测试输出 `ALL INTEGRATION CHECKS PASSED`；
+- 集成测试输出 `ALL INTEGRATION CHECKS PASSED`，包含 `camera_radio mode ignores lidar tracks` 和 `camera_radio mode uses radio position before camera`；
 - `camera-pipeline.sh test` 输出 `PASS: bytetrack empty-buffer and low-confidence regression`；
 - 标定测试输出 `PASS: ...`；
 - 模型 4 个文件哈希匹配；
@@ -488,6 +540,7 @@ rostopic echo /radar/referee_link/status
 - **`calibrated: true` 但位置明显错**：可能仍是模拟外参，或外参与雷达 `map` 不一致；重新标定并确认参考点坐标系。
 - **空场没有目标**：正常；`targets` 为空、`observation_timestamp_ms=0`，桥发布空数组。
 - **融合没有相机观测**：检查 `state.json` 序号是否推进、`/radar/camera/observations` 是否有消息、相机桥是否启动。
+- **camera_radio 模式没有无线电位置**：需要 `0x0201` 给出己方颜色（或设置 `fusion.yaml` 的 `default_self_color`），否则无线电槽位无法映射；没有无线电时融合会只用相机。
 
 ### 启动/停止
 
@@ -498,7 +551,7 @@ rostopic echo /radar/referee_link/status
 ### 串口/裁判
 
 - **串口打不开**：确认设备路径、`ET3_DIALOUT_GID`（默认 20）、设备权限；`/dev/serial/by-id/...` 比 `/dev/ttyUSB*` 稳定。
-- **裁判不上报**：确认 `ET3_REFEREE_TTY` 与无线电不是同一设备；看 `/radar/referee_link/status` 和 `.logs/live/launch.log`。
+- **裁判不上报**：确认 `ET3_REFEREE_TTY` 与无线电不是同一设备；看 `/radar/referee_link/status` 和对应模式的日志（`launch.log` 或 `camera_radio.log`）。
 - **不触发 `0x0121`**：需要 `game_progress==4`、已收到 `0x0201` 机器人编号、且满足易伤/密钥/加固条件；检查 `enable_decisions` 和 `/radar/referee_link/state`。
 - **收不到 `0x0003/0x020C/0x020E`**：确认这些帧来自裁判口而不是无线电口；裁判口必须是 `:rw` 且节点以 `O_RDWR` 打开。
 - **无线电只读**：不要尝试向无线电口写短帧；本工程不发送 `rf_tx_frame`。
@@ -525,3 +578,39 @@ rostopic echo /radar/referee_link/status
 5. **工程化**：原始数据录制/回放、看门狗、TensorRT 不兼容引擎自动恢复、操作面板尚未完成。
 6. **场地/配准**：`RM2026.pcd` 需与真实场地核对；GICP 实场收敛未验证。
 7. **多高度区域**：当前只有全局 `projection_height_m` 和 `bottom_center/center` 锚点，未实现按区域取高度。
+
+## 单独测试无线电和裁判串口
+
+在项目根目录运行。首次使用或修改了 ROS 消息定义时，先执行 `./scripts/container.sh build`。
+
+```bash
+./scripts/container.sh test-serial
+```
+
+脚本位于 `tests/serial_io.py`。它在容器内启动独立的 ROS master、正式无线电接收节点和正式裁判收发节点。系统创建两对虚拟串口（PTY），每对的一端由测试脚本持有，另一端交给对应节点。写入一端的字节能从另一端读出，所以脚本既可以模拟设备发消息，也可以检查节点真正写出的字节。运行时无需相机、雷达或 USB 串口。
+
+| 测试方向 | 脚本怎样模拟 | 通过条件 |
+|---|---|---|
+| 无线电 → ROS | 将一帧固定的 `0x0A01` 位置数据拆成两段写入无线电口 | 收到的六槽坐标依次为 (100,200)、(0,0)、(300,400)、(500,600)、(0,0)、(700,800)，单位厘米 |
+| 裁判系统 → ROS | 向另一串口写入 `0x0201` 身份帧 | 裁判状态话题报告机器人 ID 9、红方 |
+| ROS → 裁判系统 | 模拟融合模块发布四辆车的位置，例如地图上的 (1,2) 米 | 从裁判口读到首个 `0x0305` 小地图帧，全部 57 字节与固定参考样本相同，涵盖米转厘米、坐标顺序和校验字节 |
+
+三项各打印一行 `PASS`，全部通过时命令退出码为 0。等待超时或数据不符时，脚本打印 `FAIL` 和失败环节，并以非零状态退出。参考帧来自仓库现有集成测试，预期值不依赖本次运行的节点编码器。无线电节点在项目中只接收。此测试覆盖串口软件链路，真实接线、设备波特率匹配和现场通信质量需要接入设备验证。
+
+## 对接真实无线电与裁判设备
+
+插入两个设备后，在宿主机项目根目录执行 `ls -l /dev/serial/by-id/`，按设备身份分别填写实际路径。首次使用时先执行 `./scripts/container.sh build`。联调期间这两个端口交给测试启动的项目节点，若整套工程正在使用它们，请先结束占用。
+
+```bash
+export ET3_RADIO_TTY=/dev/serial/by-id/替换为无线电接收设备
+export ET3_REFEREE_TTY=/dev/serial/by-id/替换为裁判系统设备
+./scripts/container.sh test-serial-live --timeout 60
+```
+
+此入口启动临时容器和独立 ROS master，用项目的无线电接收、融合、裁判收发三个节点工作。两个宿主机设备分别映射到容器的 /dev/ttyUSB0 和 /dev/ttyUSB1。波特率读取 radio.yaml 和 referee_map.yaml，仓库默认均为 115200。联调范围是双口接收和小地图发送，测试启动配置关闭主动比赛指令和哨兵位置发送。
+
+1. 让无线电设备提供真实位置广播，裁判系统提供真实下行数据（含本站身份）。脚本显示两个节点各自通过协议校验的帧数。仅显示 connected 表示已打开设备。
+2. 项目融合节点接收有效无线电位置，裁判节点取得己方颜色和新鲜、可上报的位置后，按正式流程向裁判口发 0x0305。整帧写入成功才增加“小地图完整写出”计数。未收到位置、位置过期或阵营未知时，该计数可能一直为零。
+3. 三项满足后显示 PASS，退出码为 0。到时未满足则退出码为 1。可同时查看裁判端小地图或接收日志确认对端接受了上报；本机写入计数只证明本机完成了写入。
+
+该测试直接使用设备发来的数据。只想离线回归时才使用上一节的 test-serial。
