@@ -8,7 +8,7 @@ min_range: 0.1            # 盲区半径：距离雷达小于 0.1m 的噪点直�
 
 localization:
   input_topic: /ws_points_raw  # 原版对照：原 cloud_background.cpp 直接订阅 /ws_points_raw；话题相同，现可配置。
-  mode: fixed             # fixed: 用下面写死的外参；external: 等外部话题发一次外参；gicp: 配准到预建场地点云并自动求位姿 | 原版对照：T-DT 用 GICP 自动配准，见 gicp_* 参数。
+  mode: gicp              # fixed: 用下面写死的外参；external: 等外部话题发一次外参；gicp: 配准到预建场地点云并自动求位姿 | 原版对照：T-DT 用 GICP 自动配准，见 gicp_* 参数。
   # 坐标转换公式：p_map = Rz(yaw) * Ry(pitch) * Rx(roll) * p_lidar + translation
   # translation 是雷达在场地里的 (x, y, z) 坐标，rotation_rpy_deg 是欧拉角 (roll, pitch, yaw)
   # 注意：下面全 0 只是占位演示，上真机前务必按实际安装位置改好！
