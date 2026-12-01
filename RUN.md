@@ -307,6 +307,19 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 - 空场时 `state.json` 的 `targets` 为空、`observation_timestamp_ms` 保持 0，这是正常的；桥会发布空观测数组。
 - 日志：`.logs/camera/pipeline.log`；快照：`.logs/camera/state.json`。
 
+### 5.1.1 Qt 相机 + 融合监控界面
+
+```bash
+./scripts/camera-dashboard.sh start
+./scripts/camera-dashboard.sh status
+./scripts/camera-dashboard.sh stop
+```
+
+- 在 `et3` 容器内用 PyQt5 运行，使用宿主 X11；需要先启动相机/融合链路。
+- 左侧显示相机画面、检测框（`track_id`、类别映射后的 `B3/R3`、地图位置）；右侧用仓库根目录的 `field.jpg` 显示场地小地图，叠加 `/radar/fusion/targets` 的融合位置和速度箭头。
+- 小地图坐标使用 `fusion.yaml` 的 `field_length_m` / `field_width_m`；`Flip X` / `Flip Y` 可调整 `field.jpg` 与 `map` 的对应方向。
+- 日志：`.logs/live/camera_dashboard.log`。
+
 `state.json` 关键字段：
 
 | 字段 | 含义 |
