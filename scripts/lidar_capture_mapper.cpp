@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <mutex>
@@ -128,11 +129,30 @@ class LidarMapper {
     private_nh_.param("carve_enabled", carve_enabled_, false);
     private_nh_.param("carve_margin", carve_margin_, 0.35);
     private_nh_.param("carve_rays", carve_rays_, 2000);
+    private_nh_.param("pose_log", pose_log_path_, std::string(""));
 
     enabled_ = start_enabled_;
     tracking_ = enabled_ ? "init" : "paused";
     map_voxels_.reserve(400000);
     occupied_coarse_.reserve(200000);
+    if (!pose_log_path_.empty()) {
+      try {
+        const boost::filesystem::path parent =
+            boost::filesystem::path(pose_log_path_).parent_path();
+        if (!parent.empty()) {
+          boost::filesystem::create_directories(parent);
+        }
+      } catch (const std::exception &error) {
+        ROS_WARN("cannot create pose log directory: %s", error.what());
+      }
+      pose_log_stream_.open(pose_log_path_, std::ios::out | std::ios::trunc);
+      if (!pose_log_stream_) {
+        ROS_WARN("cannot open pose log: %s", pose_log_path_.c_str());
+      } else {
+        pose_log_stream_ << "# wall_time,x,y,z,qx,qy,qz,qw\n";
+        ROS_INFO("pose log: %s", pose_log_path_.c_str());
+      }
+    }
 
     cloud_sub_ = node_handle_.subscribe(input_topic_, 2,
                                         &LidarMapper::cloudCallback, this,
@@ -562,6 +582,14 @@ class LidarMapper {
     message.pose.orientation.z = quaternion.z();
     message.pose.orientation.w = quaternion.w();
     pose_pub_.publish(message);
+
+    if (pose_log_stream_.is_open()) {
+      pose_log_stream_ << std::fixed << std::setprecision(9)
+                       << ros::WallTime::now().toSec() << ','
+                       << pose(0, 3) << ',' << pose(1, 3) << ',' << pose(2, 3) << ','
+                       << quaternion.x() << ',' << quaternion.y() << ','
+                       << quaternion.z() << ',' << quaternion.w() << std::endl;
+    }
   }
 
   void publishStatus() {
@@ -700,6 +728,8 @@ class LidarMapper {
   float last_fitness_ = -1.0f;
   uint64_t reset_seq_ = 0;
   std::string tracking_ = "paused";
+  std::string pose_log_path_;
+  std::ofstream pose_log_stream_;
 };
 
 }  // namespace

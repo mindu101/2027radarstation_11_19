@@ -38,6 +38,9 @@ Options:
   --carve                 Enable free-space carving (advanced; off by default)
   --no-driver             Do not auto-start the radar driver
   --skip-check            Do not wait for the raw cloud before starting
+  --no-gui                Start only the mapper (no X11, no mapping window)
+  --start-enabled         Start the mapper enabled (default: paused)
+  --pose-log PATH         Write map<-ws_scan poses as a wall-time CSV
   --driver-root DIR       Radar driver project (default /home/mindu/radar/radar_docker)
   -h, --help              Show this help
 
@@ -69,6 +72,9 @@ fitness_threshold=0.15
 carve=0
 no_driver=0
 skip_check=0
+no_gui=0
+start_enabled=0
+pose_log=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -85,6 +91,9 @@ while [[ $# -gt 0 ]]; do
     --carve) carve=1; shift ;;
     --no-driver) no_driver=1; shift ;;
     --skip-check) skip_check=1; shift ;;
+    --no-gui) no_gui=1; shift ;;
+    --start-enabled) start_enabled=1; shift ;;
+    --pose-log) [[ $# -ge 2 ]] || { echo '--pose-log needs a value' >&2; exit 2; }; pose_log=$2; shift 2 ;;
     --driver-root) [[ $# -ge 2 ]] || { echo '--driver-root needs a directory' >&2; exit 2; }; RADAR_ROOT=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -181,13 +190,15 @@ case "$action" in
   *) usage; exit 2 ;;
 esac
 
-if [[ -z "${DISPLAY:-}" ]]; then
-  echo 'DISPLAY is not set; run this from a desktop terminal.' >&2
-  exit 1
-fi
-if ! command -v xauth >/dev/null; then
-  echo 'xauth is required to pass X11 into the container.' >&2
-  exit 1
+if [[ "$no_gui" == 0 ]]; then
+  if [[ -z "${DISPLAY:-}" ]]; then
+    echo 'DISPLAY is not set; run this from a desktop terminal.' >&2
+    exit 1
+  fi
+  if ! command -v xauth >/dev/null; then
+    echo 'xauth is required to pass X11 into the container.' >&2
+    exit 1
+  fi
 fi
 
 ensure_container
@@ -198,6 +209,10 @@ if gui_running; then
 fi
 mapper_already_running=0
 if mapper_running; then
+  if [[ "$no_gui" == 1 ]]; then
+    echo '[lidar-capture] A mapper is already running; stop it before starting a new one.' >&2
+    exit 1
+  fi
   mapper_already_running=1
   echo '[lidar-capture] Mapper is already running; reusing it (new mapper options are ignored).'
 fi
@@ -237,6 +252,26 @@ case "$host_out_dir" in
   *) container_out_dir="$host_out_dir" ;;
 esac
 
+pose_log_arg=""
+if [[ -n "$pose_log" ]]; then
+  host_pose_log="$pose_log"
+  if [[ "$host_pose_log" != /* ]]; then
+    host_pose_log="$root/${host_pose_log#./}"
+  fi
+  if [[ "$host_pose_log" != "$root" && "$host_pose_log" != "$root"/* \
+        && "$host_pose_log" != /work/et3_ws && "$host_pose_log" != /work/et3_ws/* ]]; then
+    echo '[lidar-capture] --pose-log must be inside the project (mounted as /work/et3_ws).' >&2
+    exit 2
+  fi
+  case "$host_pose_log" in
+    "$root") container_pose_log=/work/et3_ws ;;
+    "$root"/*) container_pose_log="/work/et3_ws/${host_pose_log#"$root"/}" ;;
+    *) container_pose_log="$host_pose_log" ;;
+  esac
+  mkdir -p "$(dirname "$host_pose_log")"
+  pose_log_arg="_pose_log:=$container_pose_log"
+fi
+
 mapper_src="/work/et3_ws/scripts/lidar_capture_mapper.cpp"
 mapper_bin_container="/work/et3_ws/.logs/lidar_capture/lidar_capture_mapper"
 mapper_bin_host="$root/.logs/lidar_capture/lidar_capture_mapper"
@@ -262,15 +297,17 @@ if [[ "$mapper_already_running" == 0 && ( ! -x "$mapper_bin_host" || "$mapper_sr
   fi
 fi
 
-# Same temporary Xauthority approach as camera-dashboard.sh.
-auth=$(mktemp "$log_dir/xauth.XXXXXX")
-trap 'rm -f -- "$auth"' EXIT
-chmod 600 "$auth"
-xauth nlist "$DISPLAY" | sed 's/^..../ffff/' | xauth -f "$auth" nmerge -
-[[ -s "$auth" ]] || { echo 'Could not obtain X11 authorization.' >&2; exit 1; }
-"${ET3[@]}" cp "$auth" et3:/tmp/et3.xauthority >/dev/null
-rm -f -- "$auth"
-trap - EXIT
+if [[ "$no_gui" == 0 ]]; then
+  # Same temporary Xauthority approach as camera-dashboard.sh.
+  auth=$(mktemp "$log_dir/xauth.XXXXXX")
+  trap 'rm -f -- "$auth"' EXIT
+  chmod 600 "$auth"
+  xauth nlist "$DISPLAY" | sed 's/^..../ffff/' | xauth -f "$auth" nmerge -
+  [[ -s "$auth" ]] || { echo 'Could not obtain X11 authorization.' >&2; exit 1; }
+  "${ET3[@]}" cp "$auth" et3:/tmp/et3.xauthority >/dev/null
+  rm -f -- "$auth"
+  trap - EXIT
+fi
 
 host_tz=${TZ:-}
 if [[ -z "$host_tz" && -r /etc/timezone ]]; then
@@ -279,8 +316,10 @@ fi
 
 carve_flag=false
 if [[ "$carve" == 1 ]]; then carve_flag=true; fi
+start_enabled_flag=false
+if [[ "$start_enabled" == 1 ]]; then start_enabled_flag=true; fi
 
-mapper_args="_input_topic:=$topic _save_dir:=$container_out_dir _min_hits:=$min_hits _min_span_seconds:=$min_span _map_voxel:=$map_voxel _match_voxel:=$match_voxel _source_voxel:=$source_voxel _min_range:=$min_range _max_range:=$max_range _fitness_threshold:=$fitness_threshold _carve_enabled:=$carve_flag"
+mapper_args="_input_topic:=$topic _save_dir:=$container_out_dir _min_hits:=$min_hits _min_span_seconds:=$min_span _map_voxel:=$map_voxel _match_voxel:=$match_voxel _source_voxel:=$source_voxel _min_range:=$min_range _max_range:=$max_range _fitness_threshold:=$fitness_threshold _carve_enabled:=$carve_flag _start_enabled:=$start_enabled_flag $pose_log_arg"
 
 if [[ "$mapper_already_running" == 0 ]]; then
   echo '[lidar-capture] Starting the GICP mapper...'
@@ -299,6 +338,15 @@ if [[ "$mapper_already_running" == 0 ]]; then
     "${ET3[@]}" exec -T et3 bash -lc 'pkill -f "[l]idar_capture_mapper" || true' 2>/dev/null || true
     exit 1
   fi
+fi
+
+if [[ "$no_gui" == 1 ]]; then
+  echo "[lidar-capture] Mapper is running (no GUI); log: $log_dir/lidar_capture_mapper.log"
+  if [[ -n "$pose_log" ]]; then
+    echo "[lidar-capture] Pose log: $host_pose_log"
+  fi
+  echo '[lidar-capture] Stop: ./scripts/lidar-capture.sh stop'
+  exit 0
 fi
 
 py_args=(--topic "$topic" --out-dir "$host_out_dir" --host-root "$root")

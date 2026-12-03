@@ -22,6 +22,7 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 海康相机采集 + YOLO + ByteTrack + PnP | 已移植 | 宿主机运行；实机取帧验证过，场地精度未验证 |
 | 相机内参标定 | 已实现 | 棋盘自动拍 90 张、逐点误差、YAML 导入 |
 | 相机外参标定 | 已实现 | 参考点 PnP、SQPNP 共面点、误点检查、自动同步合并文件 |
+| 相机-雷达手眼标定 | 已实现 | 相机+雷达刚性连接、标定板固定；GICP 位姿序列 + solvePnP，`cv2.calibrateHandEye` 求 `T_lidar_cam`；合成数据测试通过，实机待标 |
 | 相机观测桥（宿主 → 容器） | 已实现 | 轮询 `.logs/camera/state.json`，发布 ROS 观测 |
 | 无线电只读接收 | 已实现 | `0x0A01` 位置、`0x0A02~0x0A06` 扩展状态与密钥；裁判下行由 `referee_link` 处理 |
 | 雷达内部 KF 开关 | 已实现 | `kalman_filter.use_internal_kf`；默认 false，旧配置省略按 true |
@@ -59,7 +60,7 @@ src/
 │   ├── bridge/                # 容器桥：state.json → 相机观测；camera_radio.launch
 │   └── calibration/           # 内/外参标定工具
 │       ├── config/laboratory.yaml
-│       └── data/              # intrinsics / extrinsics / 合并 profile
+│       └── data/              # intrinsics / extrinsics / lidar_extrinsics / 合并 profile
 ├── interface/
 │   ├── vision_interface/      # 相机观测、融合结果、MatchInfo
 │   └── radio_interface/       # T-DT 风格无线电 Position
@@ -71,10 +72,13 @@ src/
 scripts/                       # 容器、相机流程、标定、采图、启动入口
   ├── lidar-capture.sh         # 雷达采图/建图入口（编译 + 启动 mapper + GUI）
   ├── lidar_capture.py         # 英文 PyQt5 建图前端
-  └── lidar_capture_mapper.cpp # 增量 GICP 建图节点
-tests/                         # 集成测试与标定测试
+  ├── lidar_capture_mapper.cpp # 增量 GICP 建图节点（可输出位姿日志）
+  ├── camera-lidar-calibration.sh    # 手眼标定入口（采图 + 求解）
+  └── camera_lidar_calibration.py    # 棋盘 PnP、时间同步、手眼求解、profile 写回
+tests/                         # 集成测试、相机标定、手眼标定测试
 docker/                        # compose 与串口挂载
 .logs/lidar_capture/           # 采图输出：PCD / YAML / PNG（Git 忽略）
+.logs/camera_lidar_calib/      # 手眼标定：棋盘 CSV / 雷达位姿 CSV（Git 忽略）
 ```
 
 所有新建/移植文件开头都注明了参考来源；复制自 `radar_station` / T-DT 的代码在注释中标注了原路径。
@@ -278,6 +282,48 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 > GICP 地图只参与配准，不会作为 `/radar/background`。背景是配准成功后由实时扫描
 > 现场采集 `background_duration` 秒（默认 4 s）得到的，二者不是同一个点云。
 
+### 相机-雷达手眼标定
+
+用于相机和雷达刚性连接、标定板固定、整体移动的场景，求
+`p_lidar = X * p_cam` 的 `X = T_lidar_cam`。
+
+```bash
+# 1. 释放相机，启动雷达 mapper（输出位姿日志）并打开棋盘采集窗口
+./scripts/camera-lidar-calibration.sh capture
+
+# 2. 保持标定板固定，缓慢移动相机+雷达刚体，让标定板从不同角度可见
+#    按 Q/ESC 结束；脚本会自动求解
+
+# 3. 结果
+#    src/camera/calibration/data/lidar_extrinsics.yaml
+#    .logs/camera_lidar_calib/lidar_poses_*.csv / board_poses_*.csv
+```
+
+- 雷达位姿由 `lidar_capture_mapper` 的 `--pose-log` 输出（wall time + `T_map_lidar`），
+  相机端使用 `data/intrinsics.yaml` 的内参和棋盘 `solvePnP` 得到 `T_cam_board`。
+- 每一帧满足 `T_map_lidar * X * T_cam_board = T_map_board`（常数）；
+  `cv2.calibrateHandEye` 求解眼睛在手上的 `T_cam2gripper`，即 `X = T_lidar_cam`。
+- 输出包含样本数、棋盘重投影 RMS、`T_map_lidar X T_cam_board` 的一致性、
+  相对运动跨度，以及分半求解差异；至少 8 组，建议 15 组以上不同姿态。
+- 前 1 秒的 mapper bootstrap 默认丢弃；时间同步用 wall time，容差默认 0.10 s。
+- 只采数据：`capture --no-solve`；单独求解：
+  `solve --board-data ... --lidar-poses ...`。
+- 标定板尺寸/内参来自 `config/laboratory.yaml` 和 `data/intrinsics.yaml`（当前 11×8、2 cm）。
+
+可选的 profile 写回（会备份 `extrinsics.yaml` 和 `laboratory.yaml`）：
+
+```bash
+./scripts/camera-lidar-calibration.sh apply --yes \
+  --lidar-map-pose 0 0 0 0 0 0
+```
+
+- 该命令把 `X` 转成项目相机流程的 `map → camera`（`p_camera = R p_map + t`），
+  `map` 取指定运行位姿下的雷达系；`--lidar-map-pose` 是 `T_map_lidar` 的
+  x y z roll pitch yaw（米/度），默认全零即 `map = lidar`。
+- 当前相机流程使用**固定的 map→camera**。如果运行中相机随雷达移动，需要把 `X`
+  与实时 `T_map_lidar` 逐帧组合，现有相机流程没有做这一步；手眼结果本身仍然有效。
+- 合成数据测试：`python3 tests/camera_lidar_calibration.py`。
+
 ### 当前标定文件状态（重要）
 
 `src/camera/calibration/data/` 中现有的 `laboratory.yaml` 和 `extrinsics.yaml` 是
@@ -363,6 +409,7 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 ```bash
 ./scripts/container.sh test          # ROS 集成测试，独立 Master
 /usr/bin/python3 tests/camera_calibration.py
+python3 tests/camera_lidar_calibration.py   # 手眼标定合成数据
 ```
 
 集成测试覆盖：
@@ -398,7 +445,9 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 - 自动拍摄条件；
 - 内参求解；
 - 共面/非共面外参、SQPNP、误点拒绝；
-- YAML 一键导入与失败回滚。
+- YAML 一键导入与失败回滚；
+- 相机-雷达手眼标定：合成 `T_map_lidar/T_cam_board` 恢复 `T_lidar_cam`，
+  并验证 `apply` 写回的 `map -> camera` 等于 `X^-1`。
 
 已做但尚未自动化的验证：
 
@@ -406,7 +455,8 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 - 相机流程加载标定文件后 `calibrated: true`。
 
 **未验证**：实机移动采图的轨迹精度（无外部真值）、官方场地外参/GICP、相机/融合与
-新采图 `map` 的坐标一致性、相机模型识别准确率、满负载 10Hz 性能、长时间断线恢复。
+新采图 `map` 的坐标一致性、相机-雷达手眼实机标定、相机模型识别准确率、满负载 10Hz
+性能、长时间断线恢复。
 
 ---
 
@@ -429,6 +479,8 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
    实机移动采图精度、官方场地配准、相机/融合与新 `map` 的坐标系一致性仍待验。
 5. **工程化**：原始数据录制/回放、看门狗、TensorRT 不兼容引擎恢复、操作面板。
 6. **T-DT 差异项**：完整 `MatchInfo`、`RadarWarn/Radar2Sentry`、按区域投影高度、数字分类器等，按实际需要选做。
+7. **相机-雷达手眼**：模块与合成测试完成，尚未在实机刚体上采数据；相机流程仍是固定
+   map→camera，移动刚体时需要逐帧组合 `X` 与实时 `T_map_lidar`。
 
 ---
 
@@ -442,3 +494,5 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
   用采图 PCD 替换 `RM2026.pcd`，项目 localization 实测 GICP 对齐。
 * **12月2日**：整理采图地图的坐标系与背景机制（`map` 原点=采图起点；
   `/radar/background` 为配准后实时采集）。
+* **12月3日**：新增相机-雷达手眼标定（mapper 位姿日志 + 棋盘 PnP +
+  `cv2.calibrateHandEye`），提供采集/求解/写回 profile 入口和合成测试。
