@@ -29,10 +29,10 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 单串口独立启动 | 已实现 | 无线电/裁判口分别挂载、分别启停 |
 | 相机桥未知类别 | 已实现 | `class_id=-1` 可序列化；共有类别 254 返回未知 |
 | 相机-激光雷达-无线电融合 | 已实现 | 无线电 → 相机+激光雷达 → 仅相机/仅雷达；合成测试通过 |
-| 链路模式切换 | 已实现 | `fusion.yaml input_mode: camera_lidar / camera_radio`；`start.sh` 自动选择 |
+| 链路模式切换 | 已实现 | `et3.yaml` 的 `fusion.input_mode: camera_lidar / camera_radio`；`start.sh` 自动选择 |
 | 相机+无线电模式 | 已实现 | 无雷达链路；无线电优先，相机回退；`camera_radio.launch` |
 | RViz 显示 | 已实现 | 激光雷达、相机观测、融合结果标记 |
-| Qt 相机+融合监控界面 | 已实现 | `camera-dashboard.sh`；右侧可配 `pcd_map`（红=LiDAR 轨迹，绿=相机检测）/ `camera_frame` / `field_image`；PCD 取自 `radar.yaml` 的 `gicp_map_pcd` |
+| Qt 相机+融合监控界面 | 已实现 | `camera-dashboard.sh`；右侧可配 `pcd_map`（红=LiDAR 轨迹，绿=相机检测）/ `camera_frame` / `field_image`；PCD 取自 `et3.yaml` 的 `localization.gicp_map_pcd` |
 | 裁判 `0x0305` 小地图上报 | 已实现 | 从融合结果反变换到官方赛场坐标；精确字节测试通过 |
 | 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
 | 自主决策与主动指令 | 已实现 | 易伤/密码/装甲加固决策，发送 `0x0121`、`0x0297`；伪串口回归通过 |
@@ -47,9 +47,9 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 src/
 ├── lidar/
 │   ├── localization/          # T_map_lidar：fixed / external / gicp
-│   │   ├── config/radar.yaml
+│   │   ├── config/et3.yaml     # 全局运行配置
 │   │   ├── config/RM2026.pcd  # 当前 GICP 地图（2026-12-01 采图替换）
-│   │   └── config/backup/     # 旧 RM2026.pcd / radar.yaml 备份
+│   │   └── config/backup/     # 旧 RM2026.pcd / 旧配置备份
 │   ├── foreground_Kdtree/     # 背景差分、双频前景
 │   ├── cluster/               # 双频聚类与尺寸筛选
 │   ├── kalman_filter/         # 雷达轨迹关联、确认、输出
@@ -122,7 +122,7 @@ docker/                        # compose 与串口挂载
           → 可替换 localization.gicp_map_pcd（config/RM2026.pcd）
 ```
 
-> 静态背景 `/radar/background` 由 `radar.yaml` 的 `background_source` 决定：
+> 静态背景 `/radar/background` 由 `et3.yaml` 的 `localization.background_source` 决定：
 > `live` 在配准成功后用实时扫描现场采集 `background_duration` 秒（默认 4 s）；
 > `map_pcd` 直接加载 `background_pcd`（默认与 GICP 相同的 `config/RM2026.pcd`）作为背景。
 > `live` 模式的背景和 GICP 地图不是同一个点云。
@@ -152,8 +152,8 @@ cd /home/mindu/ET3_CA016
 ./start.sh stop
 ```
 
-当前 `radar.yaml` 使用 `mode: gicp`，`gicp_map_pcd` 指向已替换的 `config/RM2026.pcd`；
-原图与旧 `radar.yaml` 备份在 `src/lidar/localization/config/backup/`。
+当前 `et3.yaml` 的 `localization.mode` 为 `gicp`，`gicp_map_pcd` 指向已替换的 `config/RM2026.pcd`；
+原图与旧配置备份在 `src/lidar/localization/config/backup/`。
 
 常用选项：
 
@@ -184,11 +184,12 @@ cd /home/mindu/ET3_CA016
 
 ### 链路模式
 
-`src/fusion/kalman_filter/config/fusion.yaml`：
+`et3.yaml` 的 `fusion:` 段：
 
 ```yaml
-input_mode: camera_lidar   # 当前仓库配置：相机 + 雷达（+ 可选无线电）
-# input_mode: camera_radio # 相机 + 无线电，无雷达链路
+fusion:
+  input_mode: camera_lidar   # 当前仓库配置：相机 + 雷达（+ 可选无线电）
+  # input_mode: camera_radio # 相机 + 无线电，无雷达链路
 ```
 
 修改后直接运行 `./start.sh`：
@@ -221,7 +222,7 @@ input_mode: camera_lidar   # 当前仓库配置：相机 + 雷达（+ 可选无�
 
 相机监控界面的右侧面板默认渲染当前 GICP PCD 地图（`pcd_map`）：
 红色是 `/radar/tracks` 的 LiDAR 轨迹，绿色是 `state.json` 的相机检测位置；
-可在 `src/camera/bridge/config/camera_dashboard.yaml` 改成 `camera_frame` 或 `field_image`。
+可在 `et3.yaml` 的 `dashboard.minimap.source` 改成 `camera_frame` 或 `field_image`。
 
 两个串口：
 
@@ -261,7 +262,7 @@ p_camera = R * p_map + t
 
 ### 雷达位姿三种模式
 
-`src/lidar/localization/config/radar.yaml`：
+`et3.yaml` 的 `localization:` 段：
 
 - `mode: fixed`：使用 `translation` 和 `rotation_rpy_deg`，变换
   `p_map = Rz(yaw)·Ry(pitch)·Rx(roll)·p_lidar + translation`。
@@ -280,10 +281,10 @@ rostopic echo /radar/localization/gicp_fitness
 rostopic echo /radar/localization/gicp_aligned
 ```
 
-当前 `radar.yaml` 是 `mode: gicp`，目标是采图替换后的 `config/RM2026.pcd`。
+当前 `et3.yaml` 的 `localization.mode` 是 `gicp`，目标是采图替换后的 `config/RM2026.pcd`。
 `map` 原点由该 PCD 决定，也就是**采图按下 Start 时雷达的位姿**；同一 PCD 不变则原点固定。
 GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准完成后如果物理移动雷达，
-需要重启重新配准。旧地图和旧 `radar.yaml` 备份在
+需要重启重新配准。旧地图和旧配置备份在
 `src/lidar/localization/config/backup/`。
 
 > `background_source: live` 时，GICP 地图只参与配准，背景是配准成功后由实时扫描
@@ -353,8 +354,7 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 要把 `projection_height_m` 改到地面高度。
 
 当前 `RM2026.pcd` 是实验室采图，`map` **不是**官方赛场坐标，原点是采图起点。
-相机参考点/外参、`camera_pipeline.yaml` 的 `projection_height_m`、`fusion.yaml` 的
-`field_to_map_*` 都是按旧地图/旧高度标定的；同时使用相机/融合前需要重新对应或标定。
+相机参考点/外参、`camera_pipeline.yaml` 的 `projection_height_m`、`et3.yaml` 的 `fusion.field_to_map_*` 都是按旧地图/旧高度标定的；同时使用相机/融合前需要重新对应或标定。
 采图地图的 z=0 是采图时雷达高度（当前图地面约在 z=-1.45 m），不是地面 z=0。
 只跑雷达定位时不需要这些同步。
 
@@ -401,13 +401,9 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/lidar/localization/config/radar.yaml` | `map`/`ws_scan`、雷达位姿、背景、前景、聚类、跟踪参数 |
+| `src/lidar/localization/config/et3.yaml` | 全局运行配置：`map`/`ws_scan`、雷达位姿/背景/前景/聚类/跟踪、融合、相机桥、无线电、裁判、监控界面 |
 | `src/camera/pipeline/config/camera_pipeline.yaml` | 相机采集、模型、标定文件、输出目录 |
 | `src/camera/calibration/config/laboratory.yaml` | 棋盘、内参、外参参考点、自动拍摄参数 |
-| `src/camera/bridge/config/camera_bridge.yaml` | `state.json` 路径、类别映射、超时 |
-| `src/fusion/kalman_filter/config/fusion.yaml` | `input_mode`、来源超时、漏检帧数、融合门限、场地到 map 变换 |
-| `src/radio/serial_receiver/config/radio.yaml` | 只读无线电设备、波特率、重连、诊断 |
-| `src/radio/serial_receiver/config/referee_map.yaml` | `referee_link` 裁判设备、场地变换、上报周期与决策阈值 |
 | `docker/compose.yaml`、`docker/serial-radio.compose.yaml`、`docker/serial-referee.compose.yaml` | 容器与独立串口挂载 |
 
 所有时间参数单位为秒，距离单位为米，角度单位为度；YAML 中有逐项注释。

@@ -33,7 +33,7 @@ for arg in "$@"; do
     -h|--help)
       echo "用法：$0 [start|restart|stop|status] [--headless] [--no-build]"
       echo '相机+无线电模式：不启动激光雷达和驱动；无线电有效时优先，否则使用相机。'
-      echo '切换模式请修改 fusion.yaml 的 input_mode: camera_radio | camera_lidar。'
+      echo '切换模式请修改 et3.yaml 的 fusion.input_mode: camera_radio | camera_lidar。'
       exit 0 ;;
     *) echo "未知参数：$arg" >&2; exit 2 ;;
   esac
@@ -42,14 +42,14 @@ mkdir -p "$root/.logs/live"
 exec 9>"$root/.logs/live/camera_radio.lock"
 flock -n 9 || { echo '另一个相机+无线电启动/停止操作正在执行。' >&2; exit 1; }
 
-fusion_config="$root/src/fusion/kalman_filter/config/fusion.yaml"
+global_config="$root/src/lidar/localization/config/et3.yaml"
 mode=$(/usr/bin/python3 -c 'import sys,yaml
 try:
-    print(yaml.safe_load(open(sys.argv[1])).get("input_mode", "camera_lidar"))
+    print((yaml.safe_load(open(sys.argv[1])) or {}).get("fusion", {}).get("input_mode", "camera_lidar"))
 except Exception:
-    print("camera_lidar")' "$fusion_config")
+    print("camera_lidar")' "$global_config")
 if [[ "$action" != stop && "$action" != status && "$mode" != camera_radio ]]; then
-  echo "fusion.yaml 的 input_mode=$mode，不是 camera_radio。请先修改 YAML，或使用 ./start.sh。" >&2
+  echo "et3.yaml 的 fusion.input_mode=$mode，不是 camera_radio。请先修改 YAML，或使用 ./start.sh。" >&2
   exit 2
 fi
 

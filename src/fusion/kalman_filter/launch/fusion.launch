@@ -1,11 +1,10 @@
 <!-- 来源：T-DT_Radar/src/fusion/kalman_filter 与 tdt_vision/launch 的节点组织方式。
      融合节点运行在 /radar 命名空间，输入为本仓库的 lidar tracks、相机观测和无线电位置。 -->
 <launch>
-  <arg name="config" default="/work/et3_ws/src/fusion/kalman_filter/config/fusion.yaml"/>
+  <arg name="config" default="/work/et3_ws/src/lidar/localization/config/et3.yaml"/>
   <arg name="namespace" default="radar"/>
   <group ns="$(arg namespace)">
-    <node pkg="et3_fusion" type="fusion" name="fusion" output="screen">
-      <rosparam file="$(arg config)" command="load"/>
-    </node>
+    <rosparam command="load" file="$(arg config)" />
+    <node pkg="et3_fusion" type="fusion" name="fusion" output="screen" />
   </group>
 </launch>

@@ -6,7 +6,7 @@ Called by start.sh after the LiDAR pipeline has aligned and before the host
 camera pipeline starts. It:
 
   1. reads T_map_lidar from scripts/station_pose.py output (JSON);
-  2. updates radar.yaml gicp_initial_translation / gicp_initial_rpy_deg so the
+  2. updates et3.yaml localization.gicp_initial_translation / gicp_initial_rpy_deg so the
      next startup aligns quickly (no manual YAML editing);
   3. recomputes the project's fixed map->camera profile from the hand-eye X
      stored in data/lidar_extrinsics.yaml (or recovered from the current
@@ -30,7 +30,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / 'scripts'))
 import camera_lidar_calibration as cal  # noqa: E402
 
-RADAR_YAML = PROJECT / 'src/lidar/localization/config/radar.yaml'
+RADAR_YAML = PROJECT / 'src/lidar/localization/config/et3.yaml'
 CAMERA_YAML = PROJECT / 'src/camera/pipeline/config/camera_pipeline.yaml'
 CALIBRATION_DIR = PROJECT / 'src/camera/calibration'
 STATE_DIR = PROJECT / '.logs/station'
@@ -98,12 +98,12 @@ def update_initial_guess(x, y, z, roll, pitch, yaw, threshold_translation,
         rotation_delta = cal.rotation_angle_deg(current_rotation.T @ measured_rotation)
         if (translation_delta <= threshold_translation and
                 rotation_delta <= threshold_rotation):
-            print('radar.yaml: initial guess already up to date (%.4f m, %.3f deg)'
+            print('et3.yaml: initial guess already up to date (%.4f m, %.3f deg)'
                   % (translation_delta, rotation_delta))
             return False
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    backup = STATE_DIR / ('radar.yaml.%s' % datetime.now().strftime('%Y%m%d_%H%M%S'))
+    backup = STATE_DIR / ('et3.yaml.%s' % datetime.now().strftime('%Y%m%d_%H%M%S'))
     backup.write_text(text, encoding='utf-8')
 
     def replace_translation(match):
@@ -119,13 +119,13 @@ def update_initial_guess(x, y, z, roll, pitch, yaw, threshold_translation,
         r'^(\s*gicp_initial_rpy_deg:\s*)\[[^\]]*\]', replace_rpy,
         text, count=1, flags=re.MULTILINE)
     if translation_count != 1 or rpy_count != 1:
-        raise ValueError('radar.yaml is missing gicp_initial_translation/rpy_deg')
+        raise ValueError('et3.yaml is missing gicp_initial_translation/rpy_deg')
     temporary = RADAR_YAML.with_suffix('.yaml.tmp')
     temporary.write_text(text, encoding='utf-8')
     os.replace(temporary, RADAR_YAML)
-    print('radar.yaml: initial guess -> t [%.5f, %.5f, %.5f] rpy [%.5f, %.5f, %.5f]'
+    print('et3.yaml: initial guess -> t [%.5f, %.5f, %.5f] rpy [%.5f, %.5f, %.5f]'
           % (x, y, z, roll, pitch, yaw))
-    print('radar.yaml backup: %s' % backup)
+    print('et3.yaml backup: %s' % backup)
     return True
 
 

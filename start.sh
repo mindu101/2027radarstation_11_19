@@ -3,12 +3,12 @@
 # 实机一键启动。复用原驱动；所有 ROS 命令、编译与检查仍在 Noetic 容器内执行。
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-# 由 fusion.yaml 的 input_mode 选择链路：camera_radio 走相机+无线电，不启动雷达。
+# 由全局 et3.yaml 的 fusion.input_mode 选择链路：camera_radio 走相机+无线电，不启动雷达。
 PIPELINE_MODE=$(/usr/bin/python3 -c 'import sys,yaml
 try:
-    print(yaml.safe_load(open(sys.argv[1])).get("input_mode", "camera_lidar"))
+    print((yaml.safe_load(open(sys.argv[1])) or {}).get("fusion", {}).get("input_mode", "camera_lidar"))
 except Exception:
-    print("camera_lidar")' "$ROOT/src/fusion/kalman_filter/config/fusion.yaml")
+    print("camera_lidar")' "$ROOT/src/lidar/localization/config/et3.yaml")
 if [[ "$PIPELINE_MODE" == "camera_radio" ]]; then
   exec "$ROOT/scripts/start-camera-radio.sh" "$@"
 fi
@@ -157,7 +157,7 @@ if ! run_ros timeout --signal=INT 30s python3 /work/et3_ws/scripts/live_check.py
   echo "没有真实点云，未启动处理链路。排查命令：$RADAR_ROOT/radar.sh logs" >&2
   exit 1
 fi
-echo '[3/4] 启动处理链路；背景来源见 radar.yaml 的 background_source（live 模式请保持目标区空置）。'
+echo '[3/4] 启动处理链路；背景来源见 et3.yaml 的 localization.background_source（live 模式请保持目标区空置）。'
 "${ET3[@]}" exec -d et3 bash -lc '
   set -e
   source /opt/ros/noetic/setup.bash

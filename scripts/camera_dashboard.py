@@ -31,10 +31,7 @@ except Exception:
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 PROJECT = Path(__file__).resolve().parents[1]
-FUSION_CONFIG = PROJECT / "src/fusion/kalman_filter/config/fusion.yaml"
-BRIDGE_CONFIG = PROJECT / "src/camera/bridge/config/camera_bridge.yaml"
-DASHBOARD_CONFIG = PROJECT / "src/camera/bridge/config/camera_dashboard.yaml"
-RADAR_CONFIG = PROJECT / "src/lidar/localization/config/radar.yaml"
+GLOBAL_CONFIG = PROJECT / "src/lidar/localization/config/et3.yaml"
 LOCALIZATION_PACKAGE = PROJECT / "src/lidar/localization"
 
 SOURCE_NAMES = {0: "none", 1: "radio", 2: "cam+lidar", 3: "camera", 4: "lidar"}
@@ -80,7 +77,8 @@ def master_reachable(timeout=1.5):
         return False
 
 
-DASHBOARD_CFG = load_yaml(DASHBOARD_CONFIG)
+GLOBAL_CFG = load_yaml(GLOBAL_CONFIG)
+DASHBOARD_CFG = GLOBAL_CFG.get("dashboard", {}) or {}
 MINIMAP_CFG = DASHBOARD_CFG.get("minimap", {}) or {}
 MINIMAP_SOURCE = str(MINIMAP_CFG.get("source", "field_image")).strip().lower()
 if MINIMAP_SOURCE not in ("field_image", "camera_frame", "pcd_map"):
@@ -94,8 +92,7 @@ def resolve_pcd_path():
     if configured:
         path = Path(configured).expanduser()
         return path if path.is_absolute() else PROJECT / path
-    radar = load_yaml(RADAR_CONFIG)
-    localization = radar.get("localization", {}) or {}
+    localization = GLOBAL_CFG.get("localization", {}) or {}
     pcd = str(localization.get("gicp_map_pcd", "config/RM2026.pcd"))
     path = Path(pcd)
     return path if path.is_absolute() else LOCALIZATION_PACKAGE / path
@@ -109,8 +106,8 @@ STATE_FILE = project_path(CAMERA_CFG.get("state_file", ".logs/camera/state.json"
 FRAME_DIR = project_path(CAMERA_CFG.get("frame_dir", ".logs/camera"),
                          ".logs/camera")
 
-FUSION_CFG = load_yaml(FUSION_CONFIG)
-BRIDGE_CFG = load_yaml(BRIDGE_CONFIG)
+FUSION_CFG = GLOBAL_CFG.get("fusion", {}) or {}
+BRIDGE_CFG = GLOBAL_CFG.get("camera_bridge", {}) or {}
 FIELD_LENGTH_M = float(FUSION_CFG.get("field_length_m", 28.0))
 FIELD_WIDTH_M = float(FUSION_CFG.get("field_width_m", 15.0))
 ROBOT_NUMBERS = [int(value) for value in FUSION_CFG.get("robot_numbers", [1, 2, 3, 4, 5, 7])]
@@ -470,7 +467,8 @@ class MinimapView(QtWidgets.QWidget):
                 painter.setPen(QtGui.QColor("#8a93a5"))
                 painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
                                  "PCD map not available\n"
-                                 "set minimap.pcd_path or radar.yaml gicp_map_pcd")
+                                 "set dashboard.minimap.pcd_path or\n"
+                                 "localization.gicp_map_pcd in et3.yaml")
             painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
             self._draw_pcd_targets(painter)

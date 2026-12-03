@@ -102,4 +102,4 @@ p_camera = R * p_map + t
 帧时间。桥节点只用后者判断过期，空场时该时间不再前进。`position` 为 `null`
 表示没有外参或反投影失败。`output.projection_point` 可选 `bottom_center` 或
 `center`，用于和激光聚类选择同一个车辆参考点。`class_id` 由容器桥按
-`src/camera/bridge/config/camera_bridge.yaml` 映射到机器人编号。
+`et3.yaml` 的 `camera_bridge.class_ids` / `robot_numbers` 映射到机器人编号。

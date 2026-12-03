@@ -1,0 +1,302 @@
+# =============================================================================
+# ET3 全局运行配置
+# =============================================================================
+# 本文件是工程唯一的 ROS 运行时参数文件，取代原先分散的 6 份局部配置：
+#   radar.yaml          -> localization / foreground_Kdtree / cluster / kalman_filter
+#   fusion.yaml         -> fusion
+#   camera_bridge.yaml  -> camera_bridge
+#   camera_dashboard.yaml -> dashboard
+#   radio.yaml          -> radio
+#   referee_map.yaml    -> referee_link
+#
+# 加载方式
+#   radar.launch / camera_radio.launch / fusion.launch / camera_bridge.launch /
+#   serial_live.launch 都在 <group ns="radar"> 内用一次 <rosparam command="load">
+#   读取本文件。因此：
+#     顶层键            -> /radar/<键>
+#     组 <组名>:        -> /radar/<组名>/<参数>（即该节点的私有参数 ~）
+#
+# 组索引：控制对象 -> 加载到哪个节点的命名空间
+#   [全局]              map_frame/lidar_frame/min_range 由 localization、foreground、
+#                       cluster、kalman_filter 直接读取（/radar/<键>）
+#   localization        雷达定位与静态背景      -> /radar/localization       (et3_localization/localization_node)
+#   foreground_Kdtree   背景差分与双频前景      -> /radar/foreground_Kdtree  (et3_foreground/foreground_node)
+#   cluster             聚类与尺寸/离地过滤     -> /radar/cluster             (et3_cluster/cluster_node)
+#   kalman_filter       双频跟踪与轨迹输出      -> /radar/kalman_filter       (et3_kalman/kalman_filter_node)
+#   fusion              无线电/相机/雷达融合    -> /radar/fusion              (et3_fusion/fusion)
+#   camera_bridge       宿主相机结果 -> ROS     -> /radar/camera_bridge       (et3_camera_bridge/camera_bridge.py)
+#   radio               只读无线电串口接收      -> /radar/radio               (et3_serial_receiver/serial_receiver.py)
+#   referee_link        裁判串口收发与决策      -> /radar/referee_link        (et3_serial_receiver/referee_link.py)
+#   dashboard           宿主机相机监控界面      -> scripts/camera_dashboard.py 直接读取本段（不注册 ROS 参数）
+#
+# 未合并、保持独立的配置（格式或用途不同，不能放进本文件）：
+#   src/camera/pipeline/config/camera_pipeline.yaml  OpenCV FileStorage 格式，宿主机相机处理程序专用
+#   src/camera/calibration/config/laboratory.yaml    相机标定档案，采集/求解/相机节点共用
+#   src/camera/calibration/data/*.yaml               标定结果（内参/外参/激光-相机手眼）
+#
+# 约定：单位统一为 米(m)、秒(s)、度(deg)；改完参数需重启对应节点，暂不支持热更新。
+# =============================================================================
+
+
+# =============================================================================
+# [全局] 坐标系与盲区
+#   控制：全部雷达节点共用的坐标系名和近距过滤
+#   读取：localization / foreground_Kdtree / cluster / kalman_filter（/radar/<键>）
+# =============================================================================
+map_frame: map               # 场地/世界坐标系名，Z 轴朝上、地面 z=0
+lidar_frame: ws_scan         # 雷达驱动发布的 frame_id，必须与驱动一致
+min_range: 0.1               # 盲区半径，米；三维直线距离小于该值的点丢弃
+
+
+# =============================================================================
+# [localization] 控制：雷达在场地中的位姿 T_map_lidar 与静态背景
+#   加载：radar.launch -> /radar/localization
+#   节点：et3_localization/localization_node
+#   输出：/radar/cloud_map、/radar/background、/radar/background_ready、/radar/extrinsics
+#   可选 mode：fixed | external | gicp
+#     fixed     使用 translation + rotation_rpy_deg 固定外参
+#     external  等待 /radar/localization/external_transform 一次后锁定
+#     gicp      与 gicp_map_pcd 配准，fitness 达标后锁定并发布 TF
+# =============================================================================
+localization:
+  input_topic: /ws_points_raw       # 输入点云话题
+  mode: gicp                        # fixed | external | gicp
+
+  # ---- fixed 模式 ----
+  # p_map = Rz(yaw)·Ry(pitch)·Rx(roll)·p_lidar + translation
+  translation: [0.0, 0.0, 0.0]      # 雷达在 map 下的平移 (x, y, z)，米
+  rotation_rpy_deg: [0.0, 0.0, 0.0] # 雷达在 map 下的欧拉角 (roll, pitch, yaw)，度
+
+  # ---- gicp 模式 ----
+  # 流程：累积 N 帧 -> 按方位/俯仰保留最远点 -> 裁剪 -> 体素降采样 -> GICP 配准
+  gicp_map_pcd: config/RM2026.pcd   # 场地点云；相对路径按 et3_localization 包目录解析
+  gicp_accumulate_frames: 20        # 参与配准的帧数；10Hz 时约 2 秒
+  gicp_angular_grid_deg: 0.1        # 最远点栅格的角度分辨率，度
+  gicp_voxel_size: 0.1              # 源/目标点云体素边长，米；0 不降采样
+  gicp_max_correspondence_distance: 1.0  # GICP 最大对应距离，米
+  gicp_fitness_threshold: 0.45      # 收敛阈值；越小越严格
+  gicp_crop_min: [-1000.0, -1000.0, -1000.0]  # 雷达系裁剪下限 (x,y,z)，米
+  gicp_crop_max: [1000.0, 1000.0, 1000.0]     # 雷达系裁剪上限 (x,y,z)，米
+  gicp_initial_translation: [0.08908, 1.13341, 0.70134]  # 粗初值；start.sh 自动同步
+  gicp_initial_rpy_deg: [4.11436, 4.66297, 13.53157]     # 粗初值；start.sh 自动同步
+
+  # ---- 背景来源 ----
+  # 可选 background_source：live | map_pcd
+  #   live     配准成功后用实时扫描累积 background_duration 秒建立背景
+  #   map_pcd  启动时直接加载 background_pcd 作为背景，跳过实时采集（T-DT 做法）
+  background_source: map_pcd
+  background_pcd: config/RM2026.pcd  # map_pcd 模式的场地点云；相对路径同上
+  background_duration: 4.0        # [仅 live] 累积时长，秒；期间场地应尽量空置
+  background_min_frames: 5        # [仅 live] 最少累积帧数
+  angular_grid_deg: 0.4           # [仅 live] 最远点分桶角度，度
+  background_voxel_size: 0.03     # 背景体素降采样边长，米；0 不压缩（两种模式共用）
+
+
+# =============================================================================
+# [foreground_Kdtree] 控制：背景差分，输出单帧高频与多帧累积低频前景
+#   加载：radar.launch -> /radar/foreground_Kdtree
+#   节点：et3_foreground/foreground_node
+#   输入：/radar/cloud_map、/radar/background、/radar/extrinsics
+#   输出：/radar/foreground/high、/radar/foreground/low 及其 *_cloud
+# =============================================================================
+foreground_Kdtree:
+  background_distance: 0.18       # 离背景超过该距离（米）判为前景
+  far_distance_threshold: 8.0     # 超过该距离（米）的前景点进入低频累积路
+  accumulated_hz: 2.0             # 低频发布频率，Hz；可选范围 1~5
+  accumulation_window_sec: 0.6    # 低频滑动窗口时长，秒
+  max_accumulated_frames: 100     # 窗口最多缓存的帧数
+  voxel_size: 0.03                # 单帧前景体素边长，米；0 禁用
+  accumulated_voxel_size: 0.03    # 累积前景体素边长，米；0 禁用
+
+
+# =============================================================================
+# [cluster] 控制：前景聚类、尺寸/离地过滤，输出高频与低频检测框
+#   加载：radar.launch -> /radar/cluster
+#   节点：et3_cluster/cluster_node
+# =============================================================================
+cluster:
+  high_tolerance: 0.06            # 高频聚类邻接距离，米
+  low_tolerance: 0.35             # 低频聚类邻接距离，米
+  high_min_points: 19             # 高频单帧簇最少点数
+  low_min_points: 6               # 低频累积簇最少点数
+  max_points: 10000               # 单簇最大点数，防止整面墙漏扣
+  enable_size_filter: true        # true | false 是否按包围框尺寸过滤
+  min_size: [0.01, 0.01, 1.0]     # 尺寸下限 [水平长边, 水平短边, 高度]，米
+  max_size: [3.0, 3.0, 3.0]       # 尺寸上限 [水平长边, 水平短边, 高度]，米
+  enable_ground_filter: true      # true | false 是否按包围框底部高度过滤
+  min_bottom_height: -100         # 包围框底边最低 Z，米
+  max_bottom_height: 500          # 包围框底边最高 Z，米
+  high_marker_lifetime: 2         # RViz 高频检测框存活时间，秒
+  low_marker_lifetime: 1.5        # RViz 低频检测框存活时间，秒
+
+
+# =============================================================================
+# [kalman_filter] 控制：双频观测去重、目标关联、确认/丢失、轨迹输出
+#   加载：radar.launch -> /radar/kalman_filter
+#   节点：et3_kalman/kalman_filter_node
+#   输出：/radar/tracks、/radar/markers/tracks
+# =============================================================================
+kalman_filter:
+  use_internal_kf: false          # true 使用 KF 预测关联；false 按最近实测位置关联
+  nms_distance_threshold: 0.7     # 高低频去重距离，米
+  nms_time_window: 0.1            # 去重时比较用的高频历史窗口，秒
+  reorder_delay: 0.12             # 双频消息乱序重排等待，秒
+  min_confirm_hits: 3             # 连续命中多少次后转正
+  maximum_missed_frames: 4        # 连续漏检时最多沿用实测位置的帧数；0 立即停止
+  high_confirmation_gap: 0.35     # 高频转正计数断档清零时间，秒
+  low_confirmation_gap: 1.5       # 低频转正计数断档清零时间，秒
+  high_lost_timeout: 0.8          # 高频轨迹注销超时，秒
+  low_lost_timeout: 3.0           # 低频轨迹注销超时，秒
+  association_distance: 1.2       # 关联粗筛距离，米
+  mahalanobis_gate: 9.21          # 关联精筛门限（2D 卡方 99%）
+  acceleration_std: 2.0           # 过程噪声加速度标准差，m/s²
+  high_measurement_std: 0.12      # 高频观测位置标准差，米
+  low_measurement_std: 0.35       # 低频观测位置标准差，米
+  initial_position_std: 0.3       # 新轨迹初始位置标准差，米
+  initial_velocity_std: 2.0       # 新轨迹初始速度标准差，m/s
+  publish_hz: 10.0                # 轨迹与 RViz 标记发布频率，Hz
+  marker_lifetime: 0.3            # RViz 跟踪框存活时间，秒
+  max_pending_frames: 200         # 乱序缓冲队列最大容量
+  max_tracks: 100                 # 最大同时跟踪轨迹数（含候选目标）
+
+
+# =============================================================================
+# [fusion] 控制：无线电/相机/雷达多源融合
+#   加载：radar.launch / camera_radio.launch / fusion.launch -> /radar/fusion
+#   节点：et3_fusion/fusion
+#   输出：/radar/fusion/targets、/radar/fusion/markers
+#   可选 input_mode：camera_lidar | camera_radio（start.sh 据此选择启动链路）
+# =============================================================================
+fusion:
+  map_frame: map
+  input_mode: camera_lidar               # camera_lidar | camera_radio
+  publish_period_seconds: 0.05           # 融合结果发布周期，秒
+  prediction_horizon_seconds: 0.4        # 相机/雷达位置前向预测时长，秒
+  radio_uses_latest_measurement_directly: true  # true | false
+
+  # 各来源观测有效期，秒；超时后回退到下一优先级
+  radio_observation_timeout_seconds: 1.0
+  camera_observation_timeout_seconds: 1.0
+  lidar_observation_timeout_seconds: 1.5
+
+  # 各来源连续漏检超过该帧数后停止输出
+  radio_maximum_missed_frames: 5
+  camera_maximum_missed_frames: 5
+  lidar_maximum_missed_frames: 5
+
+  # 雷达轨迹与相机目标的关联
+  lidar_camera_time_window_seconds: 1.0
+  lidar_camera_gate_meters: 0.9
+  association_history_length: 20
+
+  # 恒速模型滤波参数
+  process_noise_position: 10.0           # m²/s
+  process_noise_velocity: 100.0          # (m/s)²/s
+  initial_position_variance: 1.0         # m²
+  initial_velocity_variance: 9.0         # (m/s)²
+  camera_measurement_variance: 1.0       # m²
+  lidar_measurement_variance: 0.25       # m²
+  radio_measurement_variance: 0.25       # m²
+  maximum_prediction_interval_seconds: 0.5  # 单次预测时间上限，秒
+
+  # 己方颜色与官方赛场 -> map 的变换
+  default_self_color: -1                 # -1 未知 | 0 蓝 | 2 红
+  mirror_when_self_blue: true            # true | false 蓝方时按场地尺寸翻转
+  field_length_m: 28.0
+  field_width_m: 15.0
+  field_to_map_yaw_deg: 0.0              # 官方赛场 X 轴 -> map X 轴，逆时针为正，度
+  field_to_map_x_m: 0.0                  # 官方赛场原点 -> map 原点平移，米
+  field_to_map_y_m: 0.0
+  ignored_sentinel_x_cm: 2800            # (2800,1500) 视为无效位置
+  ignored_sentinel_y_cm: 1500
+
+  # 0~5 号槽对应的机器人编号；必须与 camera_bridge.robot_numbers 一致
+  robot_numbers: [1, 2, 3, 4, 5, 7]
+
+
+# =============================================================================
+# [camera_bridge] 控制：宿主机相机 state.json -> ROS 相机观测
+#   加载：radar.launch / camera_radio.launch / camera_bridge.launch -> /radar/camera_bridge
+#   节点：et3_camera_bridge/camera_bridge.py
+#   输出：/radar/camera/observations
+# =============================================================================
+camera_bridge:
+  state_file: "/work/et3_ws/.logs/camera/state.json"  # 容器内路径（仓库挂载在 /work/et3_ws）
+  poll_period_seconds: 0.02        # 轮询周期，秒
+  stale_after_seconds: 1.0         # 快照超过该时长视为断流，秒
+  default_self_color: -1           # -1 未知 | 0 蓝 | 2 红
+  # 装甲板类别编号 -> 机器人编号；槽位顺序必须与 fusion.robot_numbers 一致
+  robot_numbers: [1, 2, 3, 4, 5, 7]
+  class_ids:
+    blue: [0, 1, 2, 3, 254, 5]
+    red: [6, 7, 8, 9, 254, 11]
+
+
+# =============================================================================
+# [radio] 控制：只读无线电串口接收
+#   加载：radar.launch / camera_radio.launch / serial_live.launch -> /radar/radio
+#   节点：et3_serial_receiver/serial_receiver.py
+#   设备：建议用 /dev/serial/by-id/... 固定路径
+# =============================================================================
+radio:
+  device: /dev/ttyUSB0             # 串口设备
+  baud_rate: 115200                # 8N1
+  reconnect_delay_seconds: 1.0     # 打开失败/断线重试间隔，秒
+  diagnostic_period_seconds: 0.5   # 串口状态发布周期，秒
+  stale_after_seconds: 1.0         # 超过该时长无有效帧则标记超时，秒
+
+
+# =============================================================================
+# [referee_link] 控制：裁判串口收发、0x0305/0x0121/0x0297 上报与自主决策
+#   加载：radar.launch / camera_radio.launch / serial_live.launch -> /radar/referee_link
+#   节点：et3_serial_receiver/referee_link.py
+#   注意：field_* 与 fusion 段保持一致
+# =============================================================================
+referee_link:
+  device: /dev/ttyUSB1             # 裁判上报口；空字符串表示仅本机显示
+  baud_rate: 115200
+  position_timeout_seconds: 1.0    # 融合观测龄超时，秒
+  report_period_seconds: 0.10      # 0x0305 小地图上报周期，秒
+  command_period_seconds: 0.10     # 0x0121 主动指令周期，秒
+  sentry_period_seconds: 0.05      # 0x0297 哨兵位置周期，秒
+  state_period_seconds: 0.05       # RefereeState/MatchInfo 发布周期，秒
+  sentry_position_timeout_seconds: 2.0  # 0x0279 哨兵位置覆盖有效期，秒
+  reconnect_delay_seconds: 1.0
+  field_frame: referee_field       # 官方赛场坐标系
+  default_self_color: -1           # -1 未知 | 0 蓝 | 2 红
+  mirror_when_self_blue: true      # 与 fusion 段一致
+  field_length_m: 28.0
+  field_width_m: 15.0
+  field_to_map_yaw_deg: 0.0
+  field_to_map_x_m: 0.0
+  field_to_map_y_m: 0.0
+
+  # ---- 自主决策 ----
+  enable_decisions: true           # true | false 总开关；false 只收状态
+  double_vulnerability_timer_seconds: [300.0, 180.0]  # 剩余时间低于阈值时触发
+  double_vulnerability_outpost_hp: 1000.0             # 己方前哨站血量阈值
+  double_vulnerability_base_hp: 5000.0                # 己方基地血量阈值
+  dart_trigger_enabled: true       # true | false 飞镖目标切换时触发双倍易伤
+  enable_sentry_positions: true    # true | false 是否发送 0x0297
+  sentry_robot_number: 7           # 哨兵编号，接收方为 team*100+7
+
+
+# =============================================================================
+# [dashboard] 控制：宿主机 Qt 相机监控界面右侧显示内容
+#   读取：scripts/camera_dashboard.py 直接读取本段（不注册 ROS 参数）
+#   可选 minimap.source：pcd_map | camera_frame | field_image
+#     pcd_map       渲染 GICP 场地 PCD，红=LiDAR 轨迹，绿=相机检测
+#     camera_frame  显示最新 .logs/camera/frame-*.jpg
+#     field_image   显示 field.jpg + 融合叠加
+#   路径默认相对仓库根目录，绝对路径可直接填写
+# =============================================================================
+dashboard:
+  minimap:
+    source: pcd_map
+    pcd_path: ""                   # 留空则用 localization.gicp_map_pcd
+    field_image: field.jpg
+  lidar:
+    track_topic: /radar/tracks
+  camera:
+    state_file: .logs/camera/state.json
+    frame_dir: .logs/camera

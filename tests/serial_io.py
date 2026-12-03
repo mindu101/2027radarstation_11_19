@@ -69,12 +69,11 @@ def run():
 
         launch = tmp / 'serial.launch'
         launch.write_text(f'''<launch>
+          <rosparam command="load" file="$(find et3_localization)/config/et3.yaml"/>
           <node pkg="et3_serial_receiver" type="serial_receiver.py" name="radio" required="true">
-            <rosparam file="$(find et3_serial_receiver)/config/radio.yaml"/>
             <param name="device" value="{radio_device}"/>
           </node>
-          <node pkg="et3_serial_receiver" type="referee_link.py" name="referee" required="true">
-            <rosparam file="$(find et3_serial_receiver)/config/referee_map.yaml"/>
+          <node pkg="et3_serial_receiver" type="referee_link.py" name="referee_link" required="true">
             <param name="device" value="{referee_device}"/>
             <param name="enable_decisions" value="false"/>
             <param name="enable_sentry_positions" value="false"/>
@@ -91,11 +90,11 @@ def run():
             latest[topic] = message
 
         subscribers = {}
-        for topic, kind in [('/radio/status', DiagnosticArray), ('/referee/status', DiagnosticArray),
-                            ('/radio/position', Position), ('/referee/state', RefereeState)]:
+        for topic, kind in [('/radio/status', DiagnosticArray), ('/referee_link/status', DiagnosticArray),
+                            ('/radio/position', Position), ('/referee_link/state', RefereeState)]:
             subscribers[topic] = rospy.Subscriber(topic, kind, receive, callback_args=topic)
         publisher = rospy.Publisher('/fusion/targets', FusionTargetArray, queue_size=1)
-        for topic, expected in [('/radio/status', 'waiting for frame'), ('/referee/status', 'connected')]:
+        for topic, expected in [('/radio/status', 'waiting for frame'), ('/referee_link/status', 'connected')]:
             wait_for(topic, lambda: topic in latest and latest[topic].status[0].message == expected)
         wait_for('无线电位置订阅连接', lambda: subscribers['/radio/position'].get_num_connections() > 0)
         wait_for('融合话题连接', lambda: publisher.get_num_connections() > 0)
@@ -110,8 +109,8 @@ def run():
         print('PASS 无线电接收：分段位置帧还原为六槽厘米坐标', flush=True)
 
         os.write(referee, RED_STATUS)
-        wait_for('裁判下行身份', lambda: '/referee/state' in latest and
-                 (latest['/referee/state'].robot_id, latest['/referee/state'].self_color) == (9, 2))
+        wait_for('裁判下行身份', lambda: '/referee_link/state' in latest and
+                 (latest['/referee_link/state'].robot_id, latest['/referee_link/state'].self_color) == (9, 2))
         print('PASS 裁判接收：识别到红方雷达站 9 号', flush=True)
 
         targets = FusionTargetArray()

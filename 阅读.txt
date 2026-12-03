@@ -56,7 +56,7 @@
 | `match_info_callback()` | 比赛信息 | 更新己方颜色，供身份和坐标处理使用。 |
 | `publish_timer_callback()` | 定时触发，读取各来源最近的有效记录 | 发布 `/radar/fusion/targets` 和显示标记。每个目标含位置、速度、来源、观测距今时间和有效标志。 |
 
-默认每 **0.05 秒**发布一次，共 **12 个固定位置**，对应红蓝双方各 6 辆车。有新鲜的无线电位置时优先用它；无线电过期后，看相机和已关联的雷达观测是否可用；都过期时，该车标为无效。配置也支持 `camera_radio` 模式，只使用相机和无线电。 [融合源码](/home/mindu/ET3_CA016/src/fusion/kalman_filter/src/kalman_filter.cpp) · [默认配置](/home/mindu/ET3_CA016/src/fusion/kalman_filter/config/fusion.yaml)
+默认每 **0.05 秒**发布一次，共 **12 个固定位置**，对应红蓝双方各 6 辆车。有新鲜的无线电位置时优先用它；无线电过期后，看相机和已关联的雷达观测是否可用；都过期时，该车标为无效。配置也支持 `camera_radio` 模式，只使用相机和无线电。 [融合源码](/home/mindu/ET3_CA016/src/fusion/kalman_filter/src/kalman_filter.cpp) · [全局配置](/home/mindu/ET3_CA016/src/lidar/localization/config/et3.yaml)
 
 ## 五、消息接口、启动和测试
 

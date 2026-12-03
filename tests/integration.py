@@ -84,7 +84,7 @@ try:
     from et3_radar_msgs.msg import (CloudWindow, Detection, DetectionArray, TargetState,
                                     TargetStateArray)
     rospy.init_node('et3_integration', anonymous=True, disable_signals=True)
-    base = yaml.safe_load((ROOT / 'src/lidar/localization/config/radar.yaml').read_text())
+    base = yaml.safe_load((ROOT / 'src/lidar/localization/config/et3.yaml').read_text())
     received = {}
     subscribers = []
     def watch(topic, cls):
@@ -94,7 +94,10 @@ try:
         return values
 
     cfg = yaml.safe_load(yaml.safe_dump(base))
-    cfg['localization'].update(background_duration=.3, background_min_frames=3,
+    # 本测试用固定外参验证角度最远点背景，显式覆盖全局配置的 mode。
+    # 全局配置默认 background_source=map_pcd；本测试验证实时采集背景，改用 live。
+    cfg['localization'].update(mode='fixed', background_source='live',
+                               background_duration=.3, background_min_frames=3,
                                translation=[1., 2., 0.], rotation_rpy_deg=[0., 0., 90.],
                                input_topic='/qa/raw', background_voxel_size=0.)
     cfg['foreground_Kdtree'].update(far_distance_threshold=3., accumulated_hz=1.,

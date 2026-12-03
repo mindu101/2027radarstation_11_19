@@ -30,7 +30,7 @@ def main():
         print(f'海康图像 {image.width} × {image.height}，{image.encoding}，{len(image.data)} 字节')
         return 0
     workspace_root = Path(__file__).resolve().parents[1]
-    config_path = workspace_root / 'src/lidar/localization/config/radar.yaml'
+    config_path = workspace_root / 'src/lidar/localization/config/et3.yaml'
     config = yaml.safe_load(config_path.read_text())
     checking_raw_cloud = args.mode == 'raw'
     lock = threading.Lock()

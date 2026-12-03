@@ -1,34 +1,27 @@
 <!-- 来源：本工程的相机桥 + 融合节点组合；camera_radio 模式不启动激光雷达链路，
-     fusion.yaml 的 input_mode 应为 camera_radio。无线电仍由融合层优先使用。 -->
+     et3.yaml 的 fusion.input_mode 应为 camera_radio。无线电仍由融合层优先使用。 -->
 <launch>
+  <!-- 全局配置：camera_bridge / radio / referee_link / fusion 组统一加载到 /radar。 -->
+  <arg name="config" default="$(find et3_localization)/config/et3.yaml" />
   <arg name="namespace" default="radar" />
-  <arg name="fusion_config" default="$(find et3_fusion)/config/fusion.yaml" />
-  <arg name="camera_bridge_config" default="$(find et3_camera_bridge)/config/camera_bridge.yaml" />
   <arg name="radio_receiver" default="true" />
   <arg name="referee_report" default="true" />
-  <arg name="radio_config" default="$(find et3_serial_receiver)/config/radio.yaml" />
-  <arg name="referee_config" default="$(find et3_serial_receiver)/config/referee_map.yaml" />
   <arg name="rviz" default="false" />
   <arg name="rviz_config" default="$(find et3_camera_bridge)/rviz/camera_radio.rviz" />
 
   <group ns="$(arg namespace)">
+    <rosparam command="load" file="$(arg config)" />
+
     <node pkg="et3_camera_bridge" type="camera_bridge.py" name="camera_bridge" output="screen">
-      <rosparam file="$(arg camera_bridge_config)" command="load" />
       <remap from="match_info" to="radio/match_info" />
     </node>
 
     <node if="$(arg radio_receiver)" pkg="et3_serial_receiver" type="serial_receiver.py"
-          name="radio" output="screen">
-      <rosparam command="load" file="$(arg radio_config)" />
-    </node>
+          name="radio" output="screen" />
     <node if="$(arg referee_report)" pkg="et3_serial_receiver" type="referee_link.py"
-          name="referee_link" output="screen">
-      <rosparam command="load" file="$(arg referee_config)" />
-    </node>
+          name="referee_link" output="screen" />
 
-    <node pkg="et3_fusion" type="fusion" name="fusion" output="screen" required="true">
-      <rosparam file="$(arg fusion_config)" command="load" />
-    </node>
+    <node pkg="et3_fusion" type="fusion" name="fusion" output="screen" required="true" />
   </group>
 
   <node if="$(arg rviz)" pkg="et3_localization" type="et3_rviz" name="et3_rviz"

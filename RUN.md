@@ -1,4 +1,4 @@
-<!-- 来源：根据当前仓库的 start.sh、scripts/container.sh、scripts/camera-pipeline.sh、scripts/camera_calibration.py、referee_link.py、fusion.yaml 和已执行的测试整理。 -->
+<!-- 来源：根据当前仓库的 start.sh、scripts/container.sh、scripts/camera-pipeline.sh、scripts/camera_calibration.py、referee_link.py、et3.yaml 和已执行的测试整理。 -->
 
 # 运行说明（RUN）
 
@@ -14,11 +14,12 @@ cd /home/mindu/ET3_CA016
 
 ## 1. 快速开始
 
-链路模式由 `src/fusion/kalman_filter/config/fusion.yaml` 的 `input_mode` 决定：
+链路模式由 `src/lidar/localization/config/et3.yaml` 的 `fusion.input_mode` 决定：
 
 ```yaml
-input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
-# input_mode: camera_radio # 相机 + 无线电，无雷达；无线电优先
+fusion:
+  input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
+  # input_mode: camera_radio # 相机 + 无线电，无雷达；无线电优先
 ```
 
 修改后直接运行 `./start.sh`，入口会自动选择对应链路。
@@ -148,7 +149,7 @@ extrinsics:
 
 ### 3.5 雷达位姿（可选）
 
-`src/lidar/localization/config/radar.yaml` 的 `localization.mode` 有三种：
+`src/lidar/localization/config/et3.yaml` 的 `localization.mode` 有三种：
 
 | 模式       | 含义                                                                                            |
 | ---------- | ----------------------------------------------------------------------------------------------- |
@@ -250,7 +251,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 ## 4.1 链路模式切换（YAML）
 
-`src/fusion/kalman_filter/config/fusion.yaml`：
+`src/lidar/localization/config/et3.yaml` 的 `fusion:` 段：
 
 | `input_mode`   | 启动内容                                              | 说明                           |
 | -------------- | ----------------------------------------------------- | ------------------------------ |
@@ -286,7 +287,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 - 串口节点仍按 `ET3_RADIO_TTY` / `ET3_REFEREE_TTY` 决定是否启动；都不设置时是纯相机链路。
 - 融合优先级：无线电 > 相机。无线电缺失/过期时回退到相机。
-- 相机类别到阵营的映射仍由 `camera_bridge.yaml` 决定；无线电槽位需要己方颜色，颜色来自 `0x0201`（无线电或裁判口），或 `fusion.yaml` / `camera_bridge.yaml` 的 `default_self_color`。没有裁判颜色时，把两处 `default_self_color` 设为 `0`（蓝）或 `2`（红）。
+- 相机类别到阵营的映射仍由 `et3.yaml` 的 `camera_bridge.class_ids` 决定；无线电槽位需要己方颜色，颜色来自 `0x0201`（无线电或裁判口），或 `fusion.default_self_color` / `camera_bridge.default_self_color`。没有裁判颜色时，把两处 `default_self_color` 设为 `0`（蓝）或 `2`（红）。
 - 相机单帧 JPEG 快照在 `.logs/camera/frame-*.jpg`，可用于和融合标记对照。
 - RViz 使用 `src/camera/bridge/rviz/camera_radio.rviz`，显示网格和 `/radar/fusion/markers`。
 - 日志：`.logs/live/camera_radio.log`；编译日志：`.logs/live/camera_radio_build.log`。
@@ -320,8 +321,8 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 - 在 `et3` 容器内用 PyQt5 运行，使用宿主 X11；需要先启动相机/融合链路。
 - 左侧显示相机画面、检测框（`track_id`、类别映射后的 `B3/R3`、地图位置）。
-- 右侧内容由 `src/camera/bridge/config/camera_dashboard.yaml` 的 `minimap.source` 决定：
-  - `pcd_map`（当前配置）：渲染 `radar.yaml` 的 `localization.gicp_map_pcd`（当前为 `config/RM2026.pcd`，也可在 `minimap.pcd_path` 覆盖）；红色圆点是 `/radar/tracks` 的 LiDAR 轨迹，绿色圆点是 `state.json` 的相机检测位置。YOLO 检测框仍在左侧相机画面。
+- 右侧内容由 `et3.yaml` 的 `dashboard.minimap.source` 决定：
+  - `pcd_map`（当前配置）：渲染 `et3.yaml` 的 `localization.gicp_map_pcd`（当前为 `config/RM2026.pcd`，也可在 `minimap.pcd_path` 覆盖）；红色圆点是 `/radar/tracks` 的 LiDAR 轨迹，绿色圆点是 `state.json` 的相机检测位置。YOLO 检测框仍在左侧相机画面。
   - `camera_frame`：显示最新的 `.logs/camera/frame-*.jpg`，不读取 `field.jpg`。
   - `field_image`：用 `field.jpg` 显示场地小地图，叠加 `/radar/fusion/targets` 的融合位置和速度箭头。
 - `lidar.track_topic` 可改红色轨迹话题；`camera.state_file` / `camera.frame_dir` 可改相机数据路径。
@@ -358,7 +359,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 | `referee_report:=false`    | 不启动裁判链路   |
 | `camera_bridge:=false`     | 不启动相机桥     |
 | `fusion:=false`            | 不启动融合       |
-| `config:=/path/radar.yaml` | 换雷达配置       |
+| `config:=/path/et3.yaml` | 换全局配置       |
 | `namespace:=radar`         | 改命名空间       |
 | `rviz_config:=...`         | 指定 RViz 配置   |
 
@@ -417,7 +418,7 @@ VS Code 开发容器（可选）：
 
 ### 6.3 自主决策
 
-相关参数在 `src/radio/serial_receiver/config/referee_map.yaml`：
+相关参数在 `src/lidar/localization/config/et3.yaml` 的 `referee_link:` 段：
 
 ```yaml
 enable_decisions: true
@@ -517,13 +518,9 @@ rostopic echo /radar/referee_link/status
 
 | 文件                                                | 关键内容                                                                            |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `src/lidar/localization/config/radar.yaml`          | `map`/`ws_scan`、雷达位姿、背景、前景、聚类、内部 KF                                |
+| `src/lidar/localization/config/et3.yaml`            | 全局运行配置：雷达位姿/背景/前景/聚类/内部 KF、融合、相机桥、无线电、裁判、监控    |
 | `src/camera/pipeline/config/camera_pipeline.yaml`   | 相机序列号/曝光/帧率、标定文件、模型、输出目录、`projection_point`                  |
 | `src/camera/calibration/config/laboratory.yaml`     | 棋盘、内参、外参参考点、自动拍摄参数                                                |
-| `src/camera/bridge/config/camera_bridge.yaml`       | `state.json` 路径、类别映射、超时                                                   |
-| `src/fusion/kalman_filter/config/fusion.yaml`       | `input_mode`（camera_lidar/camera_radio）、来源超时、漏检帧数、融合门限、场地到 map |
-| `src/radio/serial_receiver/config/radio.yaml`       | 无线电设备、波特率、重连、诊断                                                      |
-| `src/radio/serial_receiver/config/referee_map.yaml` | 裁判链路设备、场地变换、上报周期、决策阈值                                          |
 
 单位：时间秒、距离米、角度度；方差为 m²；裁判上报坐标厘米。
 
@@ -562,7 +559,7 @@ rostopic echo /radar/referee_link/status
 - **`calibrated: true` 但位置明显错**：可能仍是模拟外参，或外参与雷达 `map` 不一致；重新标定并确认参考点坐标系。
 - **空场没有目标**：正常；`targets` 为空、`observation_timestamp_ms=0`，桥发布空数组。
 - **融合没有相机观测**：检查 `state.json` 序号是否推进、`/radar/camera/observations` 是否有消息、相机桥是否启动。
-- **camera_radio 模式没有无线电位置**：需要 `0x0201` 给出己方颜色（或设置 `fusion.yaml` 的 `default_self_color`），否则无线电槽位无法映射；没有无线电时融合会只用相机。
+- **camera_radio 模式没有无线电位置**：需要 `0x0201` 给出己方颜色（或设置 `et3.yaml` 的 `fusion.default_self_color`），否则无线电槽位无法映射；没有无线电时融合会只用相机。
 
 ### 启动/停止
 
@@ -581,13 +578,13 @@ rostopic echo /radar/referee_link/status
 ### 雷达位姿
 
 - **GICP 不收敛**：检查 `gicp_map_pcd` 是否存在、是否与现场一致；给 `gicp_initial_translation`/`gicp_initial_rpy_deg` 一个粗初值；用 `gicp_fitness` 观察。
-- **`map` 与场地不一致**：`fixed` 全零表示 `map=ws_scan`；要用官方场地坐标，改 `radar.yaml` 或使用正确的 PCD，并同步相机参考点和 `fusion.yaml` 的 `field_to_map_*`。
+- **`map` 与场地不一致**：`fixed` 全零表示 `map=ws_scan`；要用官方场地坐标，改 `et3.yaml` 的 `localization` 段或使用正确的 PCD，并同步相机参考点和 `fusion.field_to_map_*`。
 
 ### 模型
 
 - **缺少模型**：`verify-models.sh` 会提示；从 `radar_station/models` 复制。
 - **engine 不兼容**：备份/删除 `.engine`，重启会从 ONNX 重建；记录 TensorRT 版本。
-- **识别不到车**：确认模型类别表 `camera_bridge.yaml` 与实际权重标签一致；当前 254 为两表共有，返回未知。
+- **识别不到车**：确认模型类别表 `camera_bridge.class_ids` 与实际权重标签一致；当前 254 为两表共有，返回未知。
 
 ---
 
@@ -629,7 +626,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/替换为裁判系统设备
 ./scripts/container.sh test-serial-live --timeout 60
 ```
 
-此入口启动临时容器和独立 ROS master，用项目的无线电接收、融合、裁判收发三个节点工作。两个宿主机设备分别映射到容器的 /dev/ttyUSB0 和 /dev/ttyUSB1。波特率读取 radio.yaml 和 referee_map.yaml，仓库默认均为 115200。联调范围是双口接收和小地图发送，测试启动配置关闭主动比赛指令和哨兵位置发送。
+此入口启动临时容器和独立 ROS master，用项目的无线电接收、融合、裁判收发三个节点工作。两个宿主机设备分别映射到容器的 /dev/ttyUSB0 和 /dev/ttyUSB1。波特率读取 `et3.yaml` 的 `radio` / `referee_link` 段，仓库默认均为 115200。联调范围是双口接收和小地图发送，测试启动配置关闭主动比赛指令和哨兵位置发送。
 
 1. 让无线电设备提供真实位置广播，裁判系统提供真实下行数据（含本站身份）。脚本显示两个节点各自通过协议校验的帧数。仅显示 connected 表示已打开设备。
 2. 项目融合节点接收有效无线电位置，裁判节点取得己方颜色和新鲜、可上报的位置后，按正式流程向裁判口发 0x0305。整帧写入成功才增加“小地图完整写出”计数。未收到位置、位置过期或阵营未知时，该计数可能一直为零。
@@ -642,7 +639,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/替换为裁判系统设备
 | 用途                                                              | 需要先放场地点云 PCD 吗                              |
 | ----------------------------------------------------------------- | ---------------------------------------------------- |
 | **相机-雷达手眼标定** `camera-lidar-calibration.sh capture/solve` | **不需要**                                           |
-| **项目 GICP 定位** `./start.sh`（`camera_lidar` 模式）            | **需要**，路径由 `radar.yaml` 的 `gicp_map_pcd` 指定 |
+| **项目 GICP 定位** `./start.sh`（`camera_lidar` 模式）            | **需要**，路径由 `et3.yaml` 的 `localization.gicp_map_pcd` 指定 |
 
 ## 手眼标定不需要地图
 
@@ -655,11 +652,12 @@ mapper 会自己从 `/ws_points_raw` 建临时地图，完全不走 `RM2026.pcd`
 
 ## 跑项目定位才需要地图
 
-`src/lidar/localization/config/radar.yaml` 里现在是：
+`src/lidar/localization/config/et3.yaml` 的 `localization:` 段现在是：
 
 ```yaml
-mode: gicp
-gicp_map_pcd: config/RM2026.pcd
+localization:
+  mode: gicp
+  gicp_map_pcd: config/RM2026.pcd
 ```
 
 所以 `config/RM2026.pcd` 必须存在。当前状态：
@@ -680,13 +678,14 @@ cp src/lidar/localization/config/RM2026.pcd \
 cp /path/to/2027_map.pcd src/lidar/localization/config/RM2026.pcd
 ```
 
-或者不覆盖文件，直接把 `radar.yaml` 改成指向你的 2027 地图：
+或者不覆盖文件，直接把 `et3.yaml` 的 `localization.gicp_map_pcd` 改成指向你的 2027 地图：
 
 ```yaml
-gicp_map_pcd: /work/et3_ws/path/to/2027_map.pcd
+localization:
+  gicp_map_pcd: /work/et3_ws/path/to/2027_map.pcd
 ```
 
-然后 `./start.sh` 时雷达链路会加载它。注意：只要换 `gicp_map_pcd`，`map` 坐标系的定义就跟着换，相机参考点、`fusion.yaml` 的 `field_to_map_*` 以及 `apply` 时的 `--lidar-map-pose` 都要按这张新图重新对应。
+然后 `./start.sh` 时雷达链路会加载它。注意：只要换 `gicp_map_pcd`，`map` 坐标系的定义就跟着换，相机参考点、`et3.yaml` 的 `fusion.field_to_map_*` 以及 `apply` 时的 `--lidar-map-pose` 都要按这张新图重新对应。
 
 
 

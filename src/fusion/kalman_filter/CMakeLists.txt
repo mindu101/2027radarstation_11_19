@@ -30,4 +30,4 @@ add_dependencies(fusion ${catkin_EXPORTED_TARGETS})
 target_link_libraries(fusion ${catkin_LIBRARIES})
 
 install(TARGETS fusion RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
-install(DIRECTORY include launch config DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})
+install(DIRECTORY include launch DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION})

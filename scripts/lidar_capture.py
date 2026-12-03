@@ -744,7 +744,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.dirty_label.setWordWrap(True)
         self.dirty_label.setStyleSheet('color:#ffb74d;font-size:11px;')
         save_layout.addWidget(self.dirty_label)
-        hint = QtWidgets.QLabel('After saving set radar.yaml:\n'
+        hint = QtWidgets.QLabel('After saving set et3.yaml:\n'
                                 '  localization.mode: gicp\n'
                                 '  localization.gicp_map_pcd: <saved .pcd>')
         hint.setWordWrap(True)
@@ -1016,7 +1016,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.information(
                 self, 'Save complete',
                 'PCD: %s\nHost: %s\n\n%s\n\n'
-                'For GICP registration, set in radar.yaml:\n'
+                'For GICP registration, set in et3.yaml:\n'
                 '  localization.mode: gicp\n'
                 '  localization.gicp_map_pcd: %s%s'
                 % (container_pcd, host_pcd,
