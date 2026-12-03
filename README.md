@@ -17,7 +17,8 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | --- | --- | --- |
 | 激光雷达背景/前景/聚类/跟踪 | 已实现 | 合成点云集成测试通过；未做真实满载 10Hz 压测 |
 | 雷达位姿 `fixed` / `external` | 已实现 | 手工外参或外部 TF 话题 |
-| 雷达位姿 `gicp` | 已实现 | 移植 T-DT 的 GICP 场地点云配准；合成场地点云测试通过 |
+| 雷达位姿 `gicp` | 已实现 | 增量 GICP 配准；当前 `config/RM2026.pcd` 已换为 2026-12-01 采图 PCD（189,350 点），项目节点实测 `gicp_aligned: True`；官方场地未验证 |
+| 雷达采图/建图工具 | 已实现 | `scripts/lidar-capture.sh`：增量 GICP 拼接、Qt 可视化、走动人员过滤；合成移动场景与实机采图通过，移动轨迹精度未用外部真值核对 |
 | 海康相机采集 + YOLO + ByteTrack + PnP | 已移植 | 宿主机运行；实机取帧验证过，场地精度未验证 |
 | 相机内参标定 | 已实现 | 棋盘自动拍 90 张、逐点误差、YAML 导入 |
 | 相机外参标定 | 已实现 | 参考点 PnP、SQPNP 共面点、误点检查、自动同步合并文件 |
@@ -34,7 +35,7 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
 | 自主决策与主动指令 | 已实现 | 易伤/密码/装甲加固决策，发送 `0x0121`、`0x0297`；伪串口回归通过 |
 | 无线电扩展状态 | 已实现 | `0x0A02~0x0A06` 解析为 `RadioState` 与密钥消息 |
-| 实场验证 | **未完成** | 外参、GICP、识别准确率、断线恢复均未在真实场地验证 |
+| 实场验证 | **部分完成** | 实机采图 + 新图 GICP 对齐通过；移动轨迹精度、官方场地、相机/融合与新 map 的坐标一致性、识别准确率、断线恢复仍待验 |
 
 ---
 
@@ -45,7 +46,8 @@ src/
 ├── lidar/
 │   ├── localization/          # T_map_lidar：fixed / external / gicp
 │   │   ├── config/radar.yaml
-│   │   └── config/RM2026.pcd  # 来自 T-DT 的场地点云，GICP 用
+│   │   ├── config/RM2026.pcd  # 当前 GICP 地图（2026-12-01 采图替换）
+│   │   └── config/backup/     # 旧 RM2026.pcd / radar.yaml 备份
 │   ├── foreground_Kdtree/     # 背景差分、双频前景
 │   ├── cluster/               # 双频聚类与尺寸筛选
 │   ├── kalman_filter/         # 雷达轨迹关联、确认、输出
@@ -66,9 +68,13 @@ src/
 └── fusion/
     └── kalman_filter/         # 相机-激光雷达-无线电融合
 
-scripts/                       # 容器、相机流程、标定、启动入口
+scripts/                       # 容器、相机流程、标定、采图、启动入口
+  ├── lidar-capture.sh         # 雷达采图/建图入口（编译 + 启动 mapper + GUI）
+  ├── lidar_capture.py         # 英文 PyQt5 建图前端
+  └── lidar_capture_mapper.cpp # 增量 GICP 建图节点
 tests/                         # 集成测试与标定测试
 docker/                        # compose 与串口挂载
+.logs/lidar_capture/           # 采图输出：PCD / YAML / PNG（Git 忽略）
 ```
 
 所有新建/移植文件开头都注明了参考来源；复制自 `radar_station` / T-DT 的代码在注释中标注了原路径。
@@ -102,6 +108,18 @@ docker/                        # compose 与串口挂载
       └─ referee_link: 裁判下行/状态/决策 + 0x0305/0x0121/0x0297（独立串口）
 ```
 
+采图/建图是独立工具，不参与在线链路：
+
+```text
+/ws_points_raw (ws_scan)
+  → lidar_capture_mapper: 增量 GICP 拼接、体素稳定过滤
+      → .logs/lidar_capture/*.pcd
+          → 可替换 localization.gicp_map_pcd（config/RM2026.pcd）
+```
+
+> GICP 地图只用于求 `T_map_lidar`；配准成功后 localization 还会用实时扫描现场采集
+> `background_duration` 秒（默认 4 s）的静态背景 `/radar/background`，两者不是同一个点云。
+
 ---
 
 ## 4. 运行
@@ -127,6 +145,9 @@ cd /home/mindu/ET3_CA016
 ./start.sh stop
 ```
 
+当前 `radar.yaml` 使用 `mode: gicp`，`gicp_map_pcd` 指向已替换的 `config/RM2026.pcd`；
+原图与旧 `radar.yaml` 备份在 `src/lidar/localization/config/backup/`。
+
 常用选项：
 
 ```bash
@@ -135,22 +156,50 @@ cd /home/mindu/ET3_CA016
 ./start.sh restart --no-build  # 不重新编译，重启并重采背景
 ```
 
+### 雷达采图 / 建图
+
+```bash
+./scripts/lidar-capture.sh              # 编译并启动建图节点 + 英文界面
+./scripts/lidar-capture.sh check        # 只检查 /ws_points_raw 是否有点云
+./scripts/lidar-capture.sh status
+./scripts/lidar-capture.sh stop         # 停止（不保存）
+```
+
+- 没有点云时会尝试用原雷达驱动 `radar.sh up` 拉起；不想自动启动就加 `--no-driver`。
+- 界面里点 **Start mapping**，缓慢移动雷达覆盖场地；点 **Save map PCD** 保存。
+- 输出：`.logs/lidar_capture/lidar_map_*.pcd`，同目录还有 `.yaml`（元数据）和 `.png`（视图截图）。
+- 过滤参数：体素必须在至少 `--min-hits` 帧（默认 3）出现、且首末观测跨度至少
+  `--min-span` 秒（默认 1.5）才保留；路过的人会被剔除，长时间站着不动的人可能保留。
+- 保存的 PCD 在 `map` 帧。替换 `src/lidar/localization/config/RM2026.pcd` 前先备份，
+  然后保持 `localization.mode: gicp` 即可作为 `gicp_map_pcd` 使用。
+- 首次运行会在容器内编译 `lidar_capture_mapper.cpp`（约 10–20 s），日志：
+  `.logs/live/lidar_capture_mapper_build.log`。
+
 ### 链路模式
 
 `src/fusion/kalman_filter/config/fusion.yaml`：
 
 ```yaml
-input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
-# input_mode: camera_radio # 相机 + 无线电，无雷达；无线电优先
+input_mode: camera_radio   # 当前仓库配置：相机 + 无线电，无雷达链路
+# input_mode: camera_lidar # 相机 + 雷达（+ 可选无线电）
 ```
 
 修改后直接运行 `./start.sh`：
 
-- `camera_lidar`：原雷达链路；
+- `camera_lidar`：原雷达链路（当前 GICP 地图在该模式下生效）；
 - `camera_radio`：不启动雷达驱动和定位/前景/聚类/跟踪，启动 `camera_radio.launch`（相机桥 + 串口 + 融合）；也可直接运行
   `./scripts/start-camera-radio.sh [start|restart|stop|status]`。
 - 无线电有效时融合优先使用无线电，过期/缺失时使用相机。
 - 日志：`.logs/live/camera_radio.log`；RViz 配置：`src/camera/bridge/rviz/camera_radio.rviz`。
+
+当前配置是 `camera_radio`，所以 `./start.sh` 不会跑雷达链路。要验证上面的 GICP
+地图，可以改成 `camera_lidar`，或只跑雷达链路：
+
+```bash
+./scripts/container.sh launch rviz:=true \
+  radio_receiver:=false referee_report:=false \
+  camera_bridge:=false fusion:=false
+```
 
 分开调试：
 
@@ -207,7 +256,7 @@ p_camera = R * p_map + t
   `p_map = Rz(yaw)·Ry(pitch)·Rx(roll)·p_lidar + translation`。
 - `mode: external`：等待 `/radar/localization/external_transform` 一次，锁定。
 - `mode: gicp`：移植 T-DT 的自动配准：
-  1. 加载 `gicp_map_pcd`（默认包内 `config/RM2026.pcd`，来自 T-DT）；
+  1. 加载 `gicp_map_pcd`（当前为 2026-12-01 采图替换的 `config/RM2026.pcd`，189,350 点）；
   2. 积累 `gicp_accumulate_frames` 帧；
   3. 按方位/俯仰栅格保留最远点，按 `gicp_crop_min/max` 裁剪，按 `gicp_voxel_size` 降采样；
   4. PCL GICP 配准，`fitness < gicp_fitness_threshold` 后锁定；
@@ -220,7 +269,14 @@ rostopic echo /radar/localization/gicp_fitness
 rostopic echo /radar/localization/gicp_aligned
 ```
 
-当前默认是 `fixed` 且外参全零，即 `map = ws_scan`，适合实验室联调。
+当前 `radar.yaml` 是 `mode: gicp`，目标是采图替换后的 `config/RM2026.pcd`。
+`map` 原点由该 PCD 决定，也就是**采图按下 Start 时雷达的位姿**；同一 PCD 不变则原点固定。
+GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准完成后如果物理移动雷达，
+需要重启重新配准。旧地图和旧 `radar.yaml` 备份在
+`src/lidar/localization/config/backup/`。
+
+> GICP 地图只参与配准，不会作为 `/radar/background`。背景是配准成功后由实时扫描
+> 现场采集 `background_duration` 秒（默认 4 s）得到的，二者不是同一个点云。
 
 ### 当前标定文件状态（重要）
 
@@ -235,9 +291,14 @@ rostopic echo /radar/localization/gicp_aligned
 ./scripts/extrinsic_calibration.sh
 ```
 
-如果使用 `gicp` + `RM2026.pcd`，`map` 就是官方赛场坐标；相机参考点和
-`fusion.yaml` 的 `field_to_map_*` 都要按这个约定配置（后者保持零）。
-如果实验室保持 `fixed` 全零，相机参考点按雷达坐标系测量即可。
+当前 `RM2026.pcd` 是实验室采图，`map` **不是**官方赛场坐标，原点是采图起点。
+相机参考点/外参、`camera_pipeline.yaml` 的 `projection_height_m`、`fusion.yaml` 的
+`field_to_map_*` 都是按旧地图/旧高度标定的；同时使用相机/融合前需要重新对应或标定。
+采图地图的 z=0 是采图时雷达高度（当前图地面约在 z=-1.45 m），不是地面 z=0。
+只跑雷达定位时不需要这些同步。
+
+如果回到旧图：把 `config/backup/RM2026.pcd.20261201_220135` 和
+`config/backup/radar.yaml.20261201_220135` 复制回原路径即可。
 
 ---
 
@@ -254,6 +315,9 @@ rostopic echo /radar/localization/gicp_aligned
 | `/radar/markers/high`、`/low`、`/tracks` | 激光雷达 RViz 标记 |
 | `/radar/extrinsics` | 发布的 `T_map_lidar` |
 | `/radar/localization/gicp_fitness`、`gicp_aligned` | GICP 配准状态 |
+| `/lidar_capture/cloud`、`/lidar_capture/pose`、`/lidar_capture/status` | 采图建图的点云、位姿、状态 |
+| `/lidar_capture/enable`、`/lidar_capture/reset` | 开始/暂停采图、清空地图 |
+| `/lidar_capture/save` | `std_srvs/Trigger`：保存稳定地图 PCD |
 | `/radar/camera/observations` | 相机逐目标观测（map 米） |
 | `/radar/radio/position` | T-DT 6 槽敌方位置（厘米） |
 | `/radar/radio/field_positions` | 官方 `0x0A01` 原始场地快照 |
@@ -287,6 +351,9 @@ rostopic echo /radar/localization/gicp_aligned
 
 所有时间参数单位为秒，距离单位为米，角度单位为度；YAML 中有逐项注释。
 
+采图/建图参数见 `./scripts/lidar-capture.sh --help`（`--min-hits`、`--min-span`、
+`--map-voxel`、`--match-voxel`、`--max-range` 等）。
+
 ---
 
 ## 8. 测试与验证
@@ -318,6 +385,13 @@ rostopic echo /radar/localization/gicp_aligned
 - `0x0297` 向哨兵发送对方位置；
 - 无线电 `0x0A02~0x0A06` 状态与密钥。
 
+采图/建图验证（独立于集成测试）：
+
+- 合成移动场景（移动雷达 + 横向行人）：墙面体素覆盖率 99.9%，行人残留 0 点，位姿误差 <1 cm；
+- 实机采图生成 189,350 个稳定点（542 帧），建图 GICP fitness 0.0072；
+- 项目 localization 加载替换后的 `RM2026.pcd`，实测 `/radar/localization/gicp_aligned = True`；
+- 采图 GUI 的启动、保存服务（PCD + YAML + PNG）离屏联调通过。
+
 标定测试覆盖：
 
 - 实时棋盘角点叠加；
@@ -331,8 +405,8 @@ rostopic echo /radar/localization/gicp_aligned
 - 宿主机海康 MV-CA016-10UC 实际取帧、写出 `.logs/camera/state.json`；
 - 相机流程加载标定文件后 `calibrated: true`。
 
-**未验证**：真实场地外参精度、GICP 在真实场地的收敛、相机模型识别准确率、
-满负载 10Hz 性能、长时间断线恢复。
+**未验证**：实机移动采图的轨迹精度（无外部真值）、官方场地外参/GICP、相机/融合与
+新采图 `map` 的坐标一致性、相机模型识别准确率、满负载 10Hz 性能、长时间断线恢复。
 
 ---
 
@@ -351,7 +425,8 @@ rostopic echo /radar/localization/gicp_aligned
 1. **无线电短帧 `rf_tx_frame`**：无线电口按规定只读，本节点不发送；如后续硬件允许写，需要单独通道。
 2. **真实裁判设备**：伪串口回归通过，真实裁判系统的联通性、字节时序和比赛结果未验证。
 3. **非空真实融合**：实验室没有测试车，带身份和位置真值的融合、移出/再出现仍待验。
-4. **实场标定与 GICP**：当前外参仍是模拟值，`RM2026.pcd` 需与真实场地核对。
+4. **实场标定与 GICP**：当前外参仍是模拟值；`RM2026.pcd` 已替换为实验室采图（非官方场地）。
+   实机移动采图精度、官方场地配准、相机/融合与新 `map` 的坐标系一致性仍待验。
 5. **工程化**：原始数据录制/回放、看门狗、TensorRT 不兼容引擎恢复、操作面板。
 6. **T-DT 差异项**：完整 `MatchInfo`、`RadarWarn/Radar2Sentry`、按区域投影高度、数字分类器等，按实际需要选做。
 
@@ -363,3 +438,7 @@ rostopic echo /radar/localization/gicp_aligned
 * **11月20日**：独立工程目录，核心雷达链路联调。
 * **11月21日**：宿主相机检测与容器桥接；相机-激光雷达-无线电融合；无线电己方颜色；
   融合结果裁判小地图上报；相机标定工具增强；GICP 雷达位姿模式移植。
+* **12月1日**：新增雷达采图/建图工具（增量 GICP、英文 Qt 界面、走动人员过滤）；
+  用采图 PCD 替换 `RM2026.pcd`，项目 localization 实测 GICP 对齐。
+* **12月2日**：整理采图地图的坐标系与背景机制（`map` 原点=采图起点；
+  `/radar/background` 为配准后实时采集）。
