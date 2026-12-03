@@ -27,7 +27,7 @@
 
 | 模块 | 输入 → 输出 | 核心函数做什么 |
 |---|---|---|
-| **5. 雷达定位 `lidar/localization`** | 原始点云 `/ws_points_raw`，加上固定外参、外部位姿或场地点云配准结果 → 地图坐标系下的点云 `/radar/cloud_map` 和背景点云。这里定位的是**雷达自身相对地图的位置**。 | `receiveCloud(原始点云)` 是入口，按当前定位状态处理数据并发布。`collectGicpCloud()` 积累扫描数据，与已知场地图对齐，得到雷达到地图的变换。`collectBackground()` 累积场景点，用于建立背景。 [定位源码](/home/mindu/ET3_CA016/src/lidar/localization/src/localization.cpp) |
+| **5. 雷达定位 `lidar/localization`** | 原始点云 `/ws_points_raw`，加上固定外参、外部位姿或场地点云配准结果 → 地图坐标系下的点云 `/radar/cloud_map` 和背景点云。这里定位的是**雷达自身相对地图的位置**。 | `receiveCloud(原始点云)` 是入口，按当前定位状态处理数据并发布。`collectGicpCloud()` 积累扫描数据，与已知场地图对齐，得到雷达到地图的变换。`collectBackground()` 累积场景点，用于建立背景；`background_source: map_pcd` 时跳过实时采集，直接加载 `background_pcd` 场地点云作为背景（参考 T-DT 的场地点云 KD-tree）。 [定位源码](/home/mindu/ET3_CA016/src/lidar/localization/src/localization.cpp) |
 | **6. 去背景 `lidar/foreground_Kdtree`** | 当前地图点云、背景点云 → 两路前景点：一路保留当前帧，另一路累积多帧远处的点。远处车辆单帧点少，累积后更容易形成一团。 | `receiveBackground(背景点云)` 建立用于快速查找附近背景点的索引。`receiveCloud(当前点云)` 筛出前景并发布单帧结果。`publishAccumulatedCloud(消息头)` 从缓存取出远处前景，发布带时间信息的多帧结果。 [前景源码](/home/mindu/ET3_CA016/src/lidar/foreground_Kdtree/src/foreground.cpp) |
 | **7. 聚类 `lidar/cluster`** | 单帧或多帧前景点 → 一组候选物体，每个物体有中心位置、尺寸、点数和最近观测时间。 | `high()`、`low()` 分别接收两路点云窗口，交给 `processCloudWindow()`。后者把靠近的点分成一团，按条件筛选，再发布 `DetectionArray`。可以理解成“几十个散点 → 一个候选车辆框”。 [聚类源码](/home/mindu/ET3_CA016/src/lidar/cluster/src/cluster.cpp) |
 | **8. 雷达跟踪 `lidar/kalman_filter`** | 连续多帧的候选物体 → `/radar/tracks`，包含轨迹 ID、最近实测位置、尺寸和最后看到的时间。 | `receive()` 接收并暂存观测。`process(一组观测)` 判断哪些检测属于已有轨迹，并更新或建立轨迹。`publish()` 定时发布已确认的轨迹。内部滤波可配置，发布的位置取最近一次实际检测。 [跟踪源码](/home/mindu/ET3_CA016/src/lidar/kalman_filter/src/kalman_filter.cpp) |

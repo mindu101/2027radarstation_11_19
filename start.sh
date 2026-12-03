@@ -157,7 +157,7 @@ if ! run_ros timeout --signal=INT 30s python3 /work/et3_ws/scripts/live_check.py
   echo "没有真实点云，未启动处理链路。排查命令：$RADAR_ROOT/radar.sh logs" >&2
   exit 1
 fi
-echo '[3/4] 启动处理链路；按 YAML 配置采集背景，请保持目标区尽量空置。'
+echo '[3/4] 启动处理链路；背景来源见 radar.yaml 的 background_source（live 模式请保持目标区空置）。'
 "${ET3[@]}" exec -d et3 bash -lc '
   set -e
   source /opt/ros/noetic/setup.bash

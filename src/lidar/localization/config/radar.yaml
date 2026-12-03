@@ -29,6 +29,10 @@ localization:
   # 可选的粗初值 T_map_lidar，避免雷达与场地点云相差过大时 GICP 不收敛。
   gicp_initial_translation: [0.08908, 1.13341, 0.70134]  # 由 start.sh 自动同步，无需手动填写，米
   gicp_initial_rpy_deg: [4.11436, 4.66297, 13.53157]   # 由 start.sh 自动同步，无需手动填写，度
+  # ---- 背景来源：live / map_pcd ----
+  background_source: map_pcd     # live: 配准后用实时扫描现场累积背景（原方式）；map_pcd: 直接加载场地PCD建背景（参考 T-DT_Radar/src/lidar/dynamic_cloud） | 原版对照：T-DT 在 dynamic_cloud 节点里从 PCD 建 kd_tree；本项目沿用现有链路，把 PCD 作为 /radar/background 发布，KD-tree 仍由 foreground_Kdtree 建立。
+  background_pcd: config/RM2026.pcd  # map_pcd 模式使用的场地PCD；相对路径按 et3_localization 包目录解析，通常与 gicp_map_pcd 相同 | 原版对照：T-DT 固定读取 config/RM2026.pcd。
+  # background_duration / background_min_frames / angular_grid_deg 只在 live 模式生效。
   background_duration: 4.0       # 开机后攒多久的点云来建静态背景（建议保证这几秒内场地里没人/车走动） | 原版对照：原 cloud_background.cpp: background_frames=40；10Hz 下约4s，但原按非空帧数，现按首帧至当前采集时间，非严格等价。
   background_min_frames: 5      # 至少攒够几帧才算建图完成，防止刚启动雷达断流导致背景没建全 | 原版对照：新增启动保护；原 background_frames=40 是完整采集帧数，不能直接改成此项的40。
   angular_grid_deg: 0.4         # 建背景时按角度分桶的网格大小，每个方向只留最远那个点（用来穿透偶尔挡路的障碍） | 原版对照：原 cloud_background.cpp: grid_size_deg=0.4，相同；旧 rad2deg 用 int 截断，新版用浮点换算，桶边界略有差异。

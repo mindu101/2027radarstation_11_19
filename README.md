@@ -90,7 +90,7 @@ docker/                        # compose 与串口挂载
 
 ```text
 /ws_points_raw (ws_scan)
-  → localization: T_map_lidar，固定 / 外部 / GICP；背景采集
+  → localization: T_map_lidar，固定 / 外部 / GICP；背景（实时采集或场地 PCD）
       → /radar/cloud_map
           → foreground_Kdtree: 背景差分、双频前景
               → cluster: 聚类与尺寸筛选
@@ -122,8 +122,10 @@ docker/                        # compose 与串口挂载
           → 可替换 localization.gicp_map_pcd（config/RM2026.pcd）
 ```
 
-> GICP 地图只用于求 `T_map_lidar`；配准成功后 localization 还会用实时扫描现场采集
-> `background_duration` 秒（默认 4 s）的静态背景 `/radar/background`，两者不是同一个点云。
+> 静态背景 `/radar/background` 由 `radar.yaml` 的 `background_source` 决定：
+> `live` 在配准成功后用实时扫描现场采集 `background_duration` 秒（默认 4 s）；
+> `map_pcd` 直接加载 `background_pcd`（默认与 GICP 相同的 `config/RM2026.pcd`）作为背景。
+> `live` 模式的背景和 GICP 地图不是同一个点云。
 
 ---
 
@@ -158,7 +160,7 @@ cd /home/mindu/ET3_CA016
 ```bash
 ./start.sh --headless          # 不开 RViz
 ./start.sh --no-camera         # 只跑激光雷达
-./start.sh restart --no-build  # 不重新编译，重启并重采背景
+./start.sh restart --no-build  # 不重新编译，重启并重新加载背景
 ```
 
 ### 雷达采图 / 建图
@@ -269,7 +271,7 @@ p_camera = R * p_map + t
   2. 积累 `gicp_accumulate_frames` 帧；
   3. 按方位/俯仰栅格保留最远点，按 `gicp_crop_min/max` 裁剪，按 `gicp_voxel_size` 降采样；
   4. PCL GICP 配准，`fitness < gicp_fitness_threshold` 后锁定；
-  5. 发布 `map ← ws_scan` 静态 TF，之后才开始背景采集。
+  5. 发布 `map ← ws_scan` 静态 TF；`background_source: live` 时之后才开始背景采集。
 
 观察 GICP：
 
@@ -284,8 +286,10 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 需要重启重新配准。旧地图和旧 `radar.yaml` 备份在
 `src/lidar/localization/config/backup/`。
 
-> GICP 地图只参与配准，不会作为 `/radar/background`。背景是配准成功后由实时扫描
+> `background_source: live` 时，GICP 地图只参与配准，背景是配准成功后由实时扫描
 > 现场采集 `background_duration` 秒（默认 4 s）得到的，二者不是同一个点云。
+> `background_source: map_pcd` 时直接用 `background_pcd` 建背景，跳过实时采集，启动即可用，
+> 参考 T-DT_Radar/src/lidar/dynamic_cloud 的场地点云 KD-tree 做法。
 
 ### 相机-雷达手眼标定
 

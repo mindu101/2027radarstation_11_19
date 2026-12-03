@@ -174,7 +174,8 @@ rostopic echo /radar/localization/gicp_fitness
 rostopic echo /radar/localization/gicp_aligned
 ```
 
-`gicp_aligned: true` 后才会发布 TF 并开始背景采集。使用 `RM2026.pcd` 时 `map` 是官方赛场坐标，相机参考点也要按赛场坐标填写。
+`gicp_aligned: true` 后才会发布 TF；`background_source: live` 时之后才开始背景采集，
+`background_source: map_pcd` 时背景已在启动时从 `background_pcd` 加载完毕。使用 `RM2026.pcd` 时 `map` 是官方赛场坐标，相机参考点也要按赛场坐标填写。
 
 ### 3.6 模型
 
@@ -218,7 +219,7 @@ cp /home/mindu/radar_station/models/{car,armor}.{onnx,engine} \
 ./start.sh --headless            # 不开 RViz
 ./start.sh --no-camera           # 只跑激光雷达，不启动相机
 ./start.sh --no-build            # 不重新编译
-./start.sh restart --no-build    # 不编译，重启并重新采集背景
+./start.sh restart --no-build    # 不编译，重启并重新加载背景
 ./start.sh status                # 驱动、容器、相机快照与链路检查
 ./start.sh stop                  # 停止相机和 ROS 链路，保留雷达驱动
 ```

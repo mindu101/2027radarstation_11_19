@@ -18,7 +18,8 @@ class Localization {
       background_ready_publisher_, extrinsics_publisher_, gicp_fitness_publisher_,
       gicp_aligned_publisher_;
   tf2_ros::StaticTransformBroadcaster static_transform_broadcaster_;
-  std::string map_frame_, lidar_frame_, mode_;
+  std::string map_frame_, lidar_frame_, mode_, background_source_,
+      background_pcd_;
   Eigen::Affine3f lidar_to_map_ = Eigen::Affine3f::Identity();
   struct AngularCell {
     pcl::PointXYZ point;
@@ -150,6 +151,37 @@ class Localization {
     background_ready_publisher_.publish(ready_message);
     ROS_INFO("Background frozen: %zu points, %d frames",
              background_cloud->size(), background_frame_count_);
+  }
+
+  // map_pcd 模式：直接用场地点云作为静态背景，跳过开机实时采集。
+  // 对应 T-DT_Radar/src/lidar/dynamic_cloud 从 config/RM2026.pcd 建 KD-tree 的做法。
+  void publishMapBackground() {
+    if (background_pcd_.front() != '/') {
+      background_pcd_ =
+          ros::package::getPath("et3_localization") + "/" + background_pcd_;
+    }
+    et3::Cloud::Ptr background_cloud(new et3::Cloud);
+    if (pcl::io::loadPCDFile<pcl::PointXYZ>(background_pcd_,
+                                            *background_cloud) != 0) {
+      throw std::runtime_error("cannot load background_pcd: " +
+                               background_pcd_);
+    }
+    et3::require(!background_cloud->empty(),
+                 "empty background_pcd: " + background_pcd_);
+    background_cloud =
+        et3::downsamplePointCloud(background_cloud, background_voxel_size_);
+    std_msgs::Header header;
+    header.stamp = ros::Time::now();
+    header.frame_id = map_frame_;
+    background_publisher_.publish(
+        et3::encodePointCloud(*background_cloud, header));
+    background_ready_ = true;
+
+    std_msgs::Bool ready_message;
+    ready_message.data = true;
+    background_ready_publisher_.publish(ready_message);
+    ROS_INFO("Background from map PCD: %s (%zu points)",
+             background_pcd_.c_str(), background_cloud->size());
   }
 
   // 把最近若干帧在雷达坐标系下按方位/俯仰栅格保留最远点，过滤掉走过的动态目标。
@@ -330,6 +362,11 @@ public:
                  "angular_grid_deg must be <=180");
     background_voxel_size_ = et3::readNumberParameter(
         private_handle_, "background_voxel_size", 0.03, 0, true);
+    background_source_ = et3::readStringParameter(
+        private_handle_, "background_source", "live");
+    et3::require(background_source_ == "live" ||
+                     background_source_ == "map_pcd",
+                 "background_source must be live or map_pcd");
     min_range_ =
         et3::readNumberParameter(node_handle_, "min_range", 0.1, 0, true);
     minimum_background_frames_ =
@@ -350,6 +387,11 @@ public:
     std_msgs::Bool ready;
     ready.data = false;
     background_ready_publisher_.publish(ready);
+    if (background_source_ == "map_pcd") {
+      background_pcd_ = et3::readStringParameter(
+          private_handle_, "background_pcd", "config/RM2026.pcd");
+      publishMapBackground();
+    }
     if (mode_ == "gicp") {
       private_handle_.param<std::string>("gicp_map_pcd", gicp_map_pcd_,
                                           "config/RM2026.pcd");
