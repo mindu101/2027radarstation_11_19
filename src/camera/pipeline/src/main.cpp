@@ -306,6 +306,7 @@ int main(int argc, char** argv) {
 
     cv::Mat undistort_map_x;
     cv::Mat undistort_map_y;
+    const bool rotate_180 = read_optional<int>(camera_settings, "rotate_180", 0) != 0;
     if (!camera_matrix.empty() && !distortion_coefficients.empty()) {
         const cv::Size image_size(width, height);
         const cv::Mat new_camera_matrix = cv::getOptimalNewCameraMatrix(
@@ -315,6 +316,17 @@ int main(int argc, char** argv) {
                                     undistort_map_x, undistort_map_y);
         camera_matrix = new_camera_matrix;
         if (profile.isOpened()) pose = load_pose(profile, camera_matrix);
+    }
+    if (rotate_180) {
+        if (camera_matrix.empty()) {
+            std::cerr << "警告：camera.rotate_180 已开启，但没有相机内参，无法调整主点." << std::endl;
+        } else {
+            // 图像在去畸变后整体旋转 180°；等价于相机绕光轴转 180°。
+            // 主点随之镜像，外参必须按倒装相机的约定写入（见 camera_lidar_calibration.py apply --camera-rotate-180）。
+            camera_matrix.at<double>(0, 2) = width - 1 - camera_matrix.at<double>(0, 2);
+            camera_matrix.at<double>(1, 2) = height - 1 - camera_matrix.at<double>(1, 2);
+            if (profile.isOpened()) pose = load_pose(profile, camera_matrix);
+        }
     }
 
     DashboardPublisher dashboard(output_directory, "camera", field_width, field_height);
@@ -378,6 +390,11 @@ int main(int argc, char** argv) {
             cv::Mat undistorted;
             cv::remap(image, undistorted, undistort_map_x, undistort_map_y, cv::INTER_LINEAR);
             image = std::move(undistorted);
+        }
+        if (rotate_180) {
+            cv::Mat rotated;
+            cv::rotate(image, rotated, cv::ROTATE_180);
+            image = std::move(rotated);
         }
         const auto now = std::chrono::steady_clock::now();
         const auto frame_delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous_frame);

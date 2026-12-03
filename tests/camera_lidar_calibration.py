@@ -80,7 +80,8 @@ def main():
         apply_args = Namespace(
             input=output, extrinsics=extrinsics, profile=profile,
             intrinsics=cal.DEFAULT_INTRINSICS,
-            lidar_map_pose=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], yes=True)
+            lidar_map_pose=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], yes=True,
+            camera_rotate_180=False)
         cal.apply_result(apply_args)
         storage = cv2.FileStorage(str(extrinsics), cv2.FILE_STORAGE_READ)
         rvec = storage.getNode('world_rvec').mat()
@@ -94,6 +95,29 @@ def main():
         assert rotation_error < 1e-4, rotation_error
         assert profile.is_file()
         print('PASS: apply map->camera profile (t %.2e m, r %.2e deg)'
+              % (translation_error, rotation_error))
+
+        rotated_extrinsics = directory / 'extrinsics-rotated.yaml'
+        rotated_profile = directory / 'laboratory-rotated.yaml'
+        apply_args = Namespace(
+            input=output, extrinsics=rotated_extrinsics, profile=rotated_profile,
+            intrinsics=cal.DEFAULT_INTRINSICS,
+            lidar_map_pose=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0], yes=True,
+            camera_rotate_180=True)
+        cal.apply_result(apply_args)
+        storage = cv2.FileStorage(str(rotated_extrinsics), cv2.FILE_STORAGE_READ)
+        rvec = storage.getNode('world_rvec').mat()
+        tvec = storage.getNode('world_tvec').mat()
+        storage.release()
+        camera_map = cal.pose_from_rvec_tvec(rvec, tvec)
+        rotate_180 = np.eye(4)
+        rotate_180[:3, :3] = cal.euler_to_rotation(0, 0, 180)
+        expected = np.linalg.inv(true_x @ rotate_180)
+        translation_error = float(np.linalg.norm(camera_map[:3, 3] - expected[:3, 3]))
+        rotation_error = cal.rotation_angle_deg(camera_map[:3, :3].T @ expected[:3, :3])
+        assert translation_error < 1e-5, translation_error
+        assert rotation_error < 1e-4, rotation_error
+        print('PASS: apply rotate-180 camera convention (t %.2e m, r %.2e deg)'
               % (translation_error, rotation_error))
     print('PASS: camera-LiDAR calibration module')
     return 0

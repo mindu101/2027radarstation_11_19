@@ -6,17 +6,18 @@
 # 图像源：aravis 走宿主机海康相机；ros2 订阅 ROS2 图像话题（默认 /camera_lidarstation）。
 # ros2 模式下下面的海康相机参数不生效，但仍保留给 aravis 模式使用。
 camera:
-   source: "ros2"               # aravis | ros2
+   source: "aravis"             # aravis（海康相机）| ros2
    ros2_topic: "/camera_lidarstation"  # 必须与发布端一致；bevy 模拟器当前默认是 /image_raw
    ros2_message_type: "Image"   # Image 或 CompressedImage
    ros2_qos: "best_effort"      # best_effort 或 reliable
    ros2_wait_timeout_ms: 1000   # 等待一帧 ROS2 图像的超时，毫秒
    serial_number: ""            # 留空时按 index 打开；建议填写相机序列号避免多机误选
    index: 0
-   pixel_format: ""             # 空字符串沿用相机默认格式（海康 U3V 常见为 BayerRG8）
-   bayer_conversion: "BayerBG"  # BayerBG / BayerRG / BayerGR / BayerGB，需与相机 CFA 一致
-   exposure_microseconds: 0     # 0 保持当前值，负数自动曝光，正数为固定曝光微秒
-   frame_rate_hz: 0             # 0 保持当前值，正数为目标帧率
+   pixel_format: "BayerRG8"     # 与 camera/calibration/config/laboratory.yaml 保持一致
+   bayer_conversion: "BayerRG"  # BayerBG / BayerRG / BayerGR / BayerGB，需与相机 CFA 一致
+   rotate_180: 1                # 相机物理倒装时旋转 180°（去畸变后旋转，同时镜像主点）；1 开启，0 关闭
+   exposure_microseconds: 20000 # 0 保持当前值，负数自动曝光，正数为固定曝光微秒
+   frame_rate_hz: 30            # 0 保持当前值，正数为目标帧率
    gain_db: 0                   # 0 保持当前值，负数自动增益
    wait_timeout_ms: 100         # aravis 单帧取图超时，毫秒
 

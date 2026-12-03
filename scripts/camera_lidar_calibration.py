@@ -380,18 +380,28 @@ def capture(args):
                     print(f'sample {accepted}: error {board_error:.3f} px, '
                           f'pose t={np.round(pose[:3, 3], 3).tolist()}', flush=True)
                     if image_dir is not None:
-                        cv2.imwrite(str(image_dir / f'{int(timestamp * 1e9)}.png'), frame)
+                        saved = (cv2.rotate(frame, cv2.ROTATE_180)
+                                 if args.rotate_180 else frame)
+                        cv2.imwrite(str(image_dir / f'{int(timestamp * 1e9)}.png'), saved)
             # preview
             now = time.monotonic()
             if now - last_fps_time >= 2.0:
                 smoothed_fps = frame_count / (now - start_time)
                 last_fps_time = now
-            preview_scale = min(1.0, preview_width / frame.shape[1])
-            preview = cv2.resize(frame, None, fx=preview_scale, fy=preview_scale)
+            display_frame = frame
+            display_corners = corners
+            if args.rotate_180:
+                display_frame = cv2.rotate(frame, cv2.ROTATE_180)
+                if found:
+                    display_corners = corners.copy()
+                    display_corners[:, :, 0] = frame.shape[1] - 1 - display_corners[:, :, 0]
+                    display_corners[:, :, 1] = frame.shape[0] - 1 - display_corners[:, :, 1]
+            preview_scale = min(1.0, preview_width / display_frame.shape[1])
+            preview = cv2.resize(display_frame, None, fx=preview_scale, fy=preview_scale)
             if preview.ndim == 2:
                 preview = cv2.cvtColor(preview, cv2.COLOR_GRAY2BGR)
             if found:
-                scaled = corners * preview_scale
+                scaled = display_corners * preview_scale
                 cv2.drawChessboardCorners(preview, board_size, scaled, found)
                 text = 'board OK'
                 color = (0, 255, 0)
@@ -627,6 +637,12 @@ def apply_result(args):
     if not args.yes:
         raise ValueError('apply overwrites the camera profile; pass --yes to confirm')
     matrix = read_lidar_extrinsics(args.input)
+    if args.camera_rotate_180:
+        # The runtime camera rotates every undistorted frame 180 deg about the
+        # optical axis (camera_pipeline.yaml camera.rotate_180). The camera
+        # frame becomes C_rot with p_rot = Rz(180) p_raw, so X_rot = X_raw Rz(180).
+        matrix = matrix.copy()
+        matrix[:3, :3] = matrix[:3, :3] @ euler_to_rotation(0.0, 0.0, 180.0)
     if len(args.lidar_map_pose) != 6:
         raise ValueError('--lidar-map-pose needs x y z roll pitch yaw')
     tx, ty, tz, roll, pitch, yaw = args.lidar_map_pose
@@ -657,7 +673,9 @@ def apply_result(args):
         'lidar_tvec': matrix_to_rvec_tvec(matrix)[1],
         'note': ('map_to_camera = inverse(T_map_lidar_at_operating_pose * T_lidar_cam); '
                  'the current camera pipeline uses a fixed camera pose, so this is '
-                 'valid only at the specified operating pose.'),
+                 'valid only at the specified operating pose. camera_rotate_180=%d '
+                 '(the pipeline must use the same camera.rotate_180 setting).'
+                 % (1 if args.camera_rotate_180 else 0)),
     }
     cc.write_parameters(args.extrinsics, parameters)
     cc.write_parameters(args.profile, {**intrinsics, **parameters})
@@ -704,6 +722,9 @@ def build_parser():
                                 help='stop after N seconds (0 = until Q/ESC)')
     capture_parser.add_argument('--save-images', type=Path, default=None,
                                 help='optionally save accepted frames here')
+    capture_parser.add_argument('--rotate-180', action='store_true',
+                                help='rotate preview/saved frames 180 deg; '
+                                     'board detection still uses the raw pixels')
     capture_parser.set_defaults(handler=capture)
 
     solve_parser = sub.add_parser('solve', help='solve X = T_lidar_cam')
@@ -730,6 +751,9 @@ def build_parser():
                               default=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                               metavar=('X', 'Y', 'Z', 'ROLL', 'PITCH', 'YAW'),
                               help='T_map_lidar at the operating pose (meters/degrees)')
+    apply_parser.add_argument('--camera-rotate-180', action='store_true',
+                              help='the camera pipeline rotates frames 180 deg '
+                                   '(camera_pipeline.yaml camera.rotate_180=1)')
     apply_parser.add_argument('--yes', action='store_true',
                               help='confirm overwriting the camera profile')
     apply_parser.set_defaults(handler=apply_result)

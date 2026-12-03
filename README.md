@@ -309,33 +309,39 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 - 只采数据：`capture --no-solve`；单独求解：
   `solve --board-data ... --lidar-poses ...`。
 - 标定板尺寸/内参来自 `config/laboratory.yaml` 和 `data/intrinsics.yaml`（当前 11×8、2 cm）。
+- **相机倒装**：`camera_pipeline.yaml` 设置 `camera.rotate_180: 1`（去畸变后旋转 180°，
+  同时镜像主点）；手眼 `apply` 必须加 `--camera-rotate-180`，把 `X_raw` 转成倒装相机
+  的约定 `X_rot = X_raw · Rz(180°)`。采集预览可加 `--rotate-180`，只影响显示/截图，
+  棋盘 PnP 仍用原始像素。
 
 可选的 profile 写回（会备份 `extrinsics.yaml` 和 `laboratory.yaml`）：
 
 ```bash
 ./scripts/camera-lidar-calibration.sh apply --yes \
+  --camera-rotate-180 \
   --lidar-map-pose 0 0 0 0 0 0
 ```
 
 - 该命令把 `X` 转成项目相机流程的 `map → camera`（`p_camera = R p_map + t`），
   `map` 取指定运行位姿下的雷达系；`--lidar-map-pose` 是 `T_map_lidar` 的
-  x y z roll pitch yaw（米/度），默认全零即 `map = lidar`。
+  x y z roll pitch yaw（米/度），默认全零即 `map = lidar`。固定雷达站可以先跑一次
+  雷达链路读 `/radar/extrinsics`，把实际站位填进来。
 - 当前相机流程使用**固定的 map→camera**。如果运行中相机随雷达移动，需要把 `X`
   与实时 `T_map_lidar` 逐帧组合，现有相机流程没有做这一步；手眼结果本身仍然有效。
 - 合成数据测试：`python3 tests/camera_lidar_calibration.py`。
 
 ### 当前标定文件状态（重要）
 
-`src/camera/calibration/data/` 中现有的 `laboratory.yaml` 和 `extrinsics.yaml` 是
-**用于验证通路的假外参**：相机被假设在 `map` 原点上方 3 米、镜头垂直向下。
-检测框会输出 `position`，但位置没有实际意义。
+`src/camera/calibration/data/extrinsics.yaml` 和 `laboratory.yaml` 现在由相机-雷达
+手眼标定写回（`source: lidar_hand_eye`），内参来自 `data/intrinsics.yaml`。它对应：
 
-接实机前必须重新标定：
+- 相机倒装：`camera_pipeline.yaml` 的 `camera.rotate_180: 1`；
+- 固定雷达站的 `T_map_lidar`（写入时的 `--lidar-map-pose`）。
 
-```bash
-./scripts/camera_calibration.py status
-./scripts/extrinsic_calibration.sh
-```
+雷达站或相机安装姿态变化后需要重新 `apply`。`config/laboratory.yaml` 里的参考点仍是
+旧数据，参考点法外参需要重新标定。`camera_pipeline.yaml` 的 `projection_height_m: 0.0`
+仍按地面 z=0；新采图地图的 z=0 是雷达高度（当前图地面约 z=-2.6 m），使用相机目标投影前
+要把 `projection_height_m` 改到地面高度。
 
 当前 `RM2026.pcd` 是实验室采图，`map` **不是**官方赛场坐标，原点是采图起点。
 相机参考点/外参、`camera_pipeline.yaml` 的 `projection_height_m`、`fusion.yaml` 的

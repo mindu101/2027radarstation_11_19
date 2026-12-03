@@ -33,6 +33,7 @@ capture:
     --duration SEC      Stop the camera capture after SEC seconds
     --max-samples N     Maximum accepted board samples (default 300)
     --save-images DIR   Also save accepted camera frames
+    --rotate-180        Rotate preview/saved frames 180° (detection stays on raw pixels)
     (other options are passed to scripts/camera_lidar_calibration.py capture)
 
 solve:
@@ -51,6 +52,8 @@ apply:
   camera pipeline uses a fixed camera pose; valid at the given operating pose.
     --input FILE        X YAML
     --lidar-map-pose X Y Z ROLL PITCH YAW   T_map_lidar at the operating pose
+    --camera-rotate-180 Camera pipeline rotates frames 180° (camera.rotate_180=1);
+                        converts X_raw to the rotated camera convention
     --yes               Required; overwrites extrinsics.yaml and laboratory.yaml
     (backups are written under src/camera/calibration/data/backup/)
 
