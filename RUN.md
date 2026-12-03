@@ -1,4 +1,5 @@
 <!-- 来源：根据当前仓库的 start.sh、scripts/container.sh、scripts/camera-pipeline.sh、scripts/camera_calibration.py、referee_link.py、fusion.yaml 和已执行的测试整理。 -->
+
 # 运行说明（RUN）
 
 本文按当前仓库的实际状态编写。命令默认在仓库根目录执行：
@@ -56,17 +57,17 @@ input_mode: camera_lidar   # 相机 + 雷达（+ 可选无线电）
 
 ### 常用环境变量
 
-| 变量 | 作用 | 默认 |
-| --- | --- | --- |
-| `ET3_RADIO_TTY` | 只读无线电设备；设置后启动接收节点 | 未设置 |
-| `ET3_REFEREE_TTY` | 裁判读写设备；设置后启动裁判链路 | 未设置 |
-| `ET3_RADAR_DOCKER` | 外部雷达驱动工程目录 | `/home/mindu/radar/radar_docker` |
-| `ET3_ROS_MASTER_URI` | 一键启动使用的 ROS Master | `http://127.0.0.1:11321` |
-| `ET3_CAMERA_READY_TIMEOUT` | 相机等待新快照的秒数 | `45` |
-| `ET3_CAMERA_BUILD_JOBS` | 宿主相机程序编译并行度 | `2` |
-| `ET3_SOFTWARE_RENDERING` | 设为 `0` 关闭 RViz 软件渲染 | `1` |
-| `ET3_DIALOUT_GID` | 串口设备所属组 GID | `20` |
-| `ET3_TEST_PORT` | 集成测试使用的独立 Master 端口 | `11339` |
+| 变量                       | 作用                               | 默认                             |
+| -------------------------- | ---------------------------------- | -------------------------------- |
+| `ET3_RADIO_TTY`            | 只读无线电设备；设置后启动接收节点 | 未设置                           |
+| `ET3_REFEREE_TTY`          | 裁判读写设备；设置后启动裁判链路   | 未设置                           |
+| `ET3_RADAR_DOCKER`         | 外部雷达驱动工程目录               | `/home/mindu/radar/radar_docker` |
+| `ET3_ROS_MASTER_URI`       | 一键启动使用的 ROS Master          | `http://127.0.0.1:11321`         |
+| `ET3_CAMERA_READY_TIMEOUT` | 相机等待新快照的秒数               | `45`                             |
+| `ET3_CAMERA_BUILD_JOBS`    | 宿主相机程序编译并行度             | `2`                              |
+| `ET3_SOFTWARE_RENDERING`   | 设为 `0` 关闭 RViz 软件渲染        | `1`                              |
+| `ET3_DIALOUT_GID`          | 串口设备所属组 GID                 | `20`                             |
+| `ET3_TEST_PORT`            | 集成测试使用的独立 Master 端口     | `11339`                          |
 
 ### 设备占用
 
@@ -149,11 +150,11 @@ extrinsics:
 
 `src/lidar/localization/config/radar.yaml` 的 `localization.mode` 有三种：
 
-| 模式 | 含义 |
-| --- | --- |
-| `fixed` | 使用 `translation` + `rotation_rpy_deg`；默认全零表示 `map = ws_scan`（雷达坐标系） |
+| 模式       | 含义                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------- |
+| `fixed`    | 使用 `translation` + `rotation_rpy_deg`；默认全零表示 `map = ws_scan`（雷达坐标系）             |
 | `external` | 等待一次 `/radar/localization/external_transform`（`TransformStamped`，父 `map`、子 `ws_scan`） |
-| `gicp` | 自动配准到 `gicp_map_pcd`（默认 `config/RM2026.pcd`，来自 T-DT），收敛后发布 `map <- ws_scan` |
+| `gicp`     | 自动配准到 `gicp_map_pcd`（默认 `config/RM2026.pcd`，来自 T-DT），收敛后发布 `map <- ws_scan`   |
 
 实验室常用：
 
@@ -226,12 +227,12 @@ cp /home/mindu/radar_station/models/{car,armor}.{onnx,engine} \
 
 `start.sh` 根据环境变量决定是否启动串口节点：
 
-| 环境变量 | 启动的节点 |
-| --- | --- |
-| 都不设置 | 不启动无线电接收和裁判节点（只有相机+雷达） |
-| 只设 `ET3_RADIO_TTY` | 只启动无线电只读接收 |
-| 只设 `ET3_REFEREE_TTY` | 只启动裁判读写链路 |
-| 两个都设 | 接收 + 裁判完整启动 |
+| 环境变量               | 启动的节点                                  |
+| ---------------------- | ------------------------------------------- |
+| 都不设置               | 不启动无线电接收和裁判节点（只有相机+雷达） |
+| 只设 `ET3_RADIO_TTY`   | 只启动无线电只读接收                        |
+| 只设 `ET3_REFEREE_TTY` | 只启动裁判读写链路                          |
+| 两个都设               | 接收 + 裁判完整启动                         |
 
 ```bash
 export ET3_RADIO_TTY=/dev/serial/by-id/...
@@ -250,10 +251,10 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 `src/fusion/kalman_filter/config/fusion.yaml`：
 
-| `input_mode` | 启动内容 | 说明 |
-| --- | --- | --- |
-| `camera_lidar` | 雷达驱动 + 定位/前景/聚类/跟踪 + 相机桥 + 串口 + 融合 | 默认；雷达和相机共同参与 |
-| `camera_radio` | 相机桥 + 串口 + 融合（无雷达、无驱动、无背景采集） | 无线电有效时优先；否则使用相机 |
+| `input_mode`   | 启动内容                                              | 说明                           |
+| -------------- | ----------------------------------------------------- | ------------------------------ |
+| `camera_lidar` | 雷达驱动 + 定位/前景/聚类/跟踪 + 相机桥 + 串口 + 融合 | 默认；雷达和相机共同参与       |
+| `camera_radio` | 相机桥 + 串口 + 融合（无雷达、无驱动、无背景采集）    | 无线电有效时优先；否则使用相机 |
 
 切换后重新运行：
 
@@ -262,6 +263,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 ```
 
 `start.sh` 会读取该字段：
+
 - `camera_lidar`：走原来的雷达链路；
 - `camera_radio`：转交 `scripts/start-camera-radio.sh`，不检查雷达网卡/驱动/点云。
 
@@ -322,14 +324,14 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 `state.json` 关键字段：
 
-| 字段 | 含义 |
-| --- | --- |
-| `sequence` | 快照序号 |
-| `timestamp_ms` | 写快照时间 |
+| 字段                       | 含义                                   |
+| -------------------------- | -------------------------------------- |
+| `sequence`                 | 快照序号                               |
+| `timestamp_ms`             | 写快照时间                             |
 | `observation_timestamp_ms` | 最后一次真实目标观测的帧时间；空场为 0 |
-| `calibrated` | 是否加载到有效外参 |
-| `targets[].class_id` | 装甲板模型类别；-1 表示未识别 |
-| `targets[].position` | map 坐标，米；`null` 表示无外参或无效 |
+| `calibrated`               | 是否加载到有效外参                     |
+| `targets[].class_id`       | 装甲板模型类别；-1 表示未识别          |
+| `targets[].position`       | map 坐标，米；`null` 表示无外参或无效  |
 
 ### 5.2 容器 ROS
 
@@ -343,16 +345,16 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 `radar.launch` 常用参数：
 
-| 参数 | 作用 |
-| --- | --- |
-| `rviz:=true` | 打开 RViz |
-| `radio_receiver:=false` | 不启动无线电节点 |
-| `referee_report:=false` | 不启动裁判链路 |
-| `camera_bridge:=false` | 不启动相机桥 |
-| `fusion:=false` | 不启动融合 |
-| `config:=/path/radar.yaml` | 换雷达配置 |
-| `namespace:=radar` | 改命名空间 |
-| `rviz_config:=...` | 指定 RViz 配置 |
+| 参数                       | 作用             |
+| -------------------------- | ---------------- |
+| `rviz:=true`               | 打开 RViz        |
+| `radio_receiver:=false`    | 不启动无线电节点 |
+| `referee_report:=false`    | 不启动裁判链路   |
+| `camera_bridge:=false`     | 不启动相机桥     |
+| `fusion:=false`            | 不启动融合       |
+| `config:=/path/radar.yaml` | 换雷达配置       |
+| `namespace:=radar`         | 改命名空间       |
+| `rviz_config:=...`         | 指定 RViz 配置   |
 
 裁判场地视图：
 
@@ -454,32 +456,32 @@ rostopic pub -1 /radar/referee_link/armor_fortify_request \
 
 ### 7.1 主要话题（命名空间默认 `/radar`）
 
-| 话题 | 内容 |
-| --- | --- |
-| `/ws_points_raw` | 雷达原始点云（输入） |
-| `/radar/cloud_map` | 转到 map 的点云 |
-| `/radar/background`、`/radar/background_ready` | 静态背景/就绪 |
-| `/radar/foreground/high`、`/low` | 双频前景 |
-| `/radar/detections/high`、`/low` | 聚类观测 |
-| `/radar/tracks` | 雷达实测轨迹 |
-| `/radar/markers/high`、`/low`、`/tracks` | 雷达 RViz 标记 |
-| `/radar/extrinsics` | `T_map_lidar` |
-| `/radar/localization/gicp_fitness`、`gicp_aligned` | GICP 状态 |
-| `/radar/camera/observations` | 相机观测（map 米） |
-| `/radar/radio/position` | 无线电 6 槽位置（厘米） |
-| `/radar/radio/field_positions` | 官方 `0x0A01` 快照 |
-| `/radar/radio/state` | 无线电扩展状态 |
-| `/radar/radio/password` | `0x0A06` 密钥 |
-| `/radar/radio/match_info` | 己方颜色/比赛时间 |
-| `/radar/radio/match_status`、`match_result` | 比赛状态/赛果 |
-| `/radar/radio/status` | 无线电诊断 |
-| `/radar/referee_link/state` | 比赛状态汇总 |
+| 话题                                               | 内容                        |
+| -------------------------------------------------- | --------------------------- |
+| `/ws_points_raw`                                   | 雷达原始点云（输入）        |
+| `/radar/cloud_map`                                 | 转到 map 的点云             |
+| `/radar/background`、`/radar/background_ready`     | 静态背景/就绪               |
+| `/radar/foreground/high`、`/low`                   | 双频前景                    |
+| `/radar/detections/high`、`/low`                   | 聚类观测                    |
+| `/radar/tracks`                                    | 雷达实测轨迹                |
+| `/radar/markers/high`、`/low`、`/tracks`           | 雷达 RViz 标记              |
+| `/radar/extrinsics`                                | `T_map_lidar`               |
+| `/radar/localization/gicp_fitness`、`gicp_aligned` | GICP 状态                   |
+| `/radar/camera/observations`                       | 相机观测（map 米）          |
+| `/radar/radio/position`                            | 无线电 6 槽位置（厘米）     |
+| `/radar/radio/field_positions`                     | 官方 `0x0A01` 快照          |
+| `/radar/radio/state`                               | 无线电扩展状态              |
+| `/radar/radio/password`                            | `0x0A06` 密钥               |
+| `/radar/radio/match_info`                          | 己方颜色/比赛时间           |
+| `/radar/radio/match_status`、`match_result`        | 比赛状态/赛果               |
+| `/radar/radio/status`                              | 无线电诊断                  |
+| `/radar/referee_link/state`                        | 比赛状态汇总                |
 | `/radar/referee_link/match_status`、`match_result` | 裁判链路解析的比赛状态/赛果 |
-| `/radar/referee_link/status` | 裁判链路诊断 |
-| `/radar/referee_link/interaction` | 收到 `0x0301` |
-| `/radar/referee_link/markers` | 官方场地显示 |
-| `/radar/fusion/targets` | 12 槽融合结果 |
-| `/radar/fusion/markers` | 融合 RViz 标记 |
+| `/radar/referee_link/status`                       | 裁判链路诊断                |
+| `/radar/referee_link/interaction`                  | 收到 `0x0301`               |
+| `/radar/referee_link/markers`                      | 官方场地显示                |
+| `/radar/fusion/targets`                            | 12 槽融合结果               |
+| `/radar/fusion/markers`                            | 融合 RViz 标记              |
 
 在容器内查看：
 
@@ -492,30 +494,30 @@ rostopic echo /radar/referee_link/status
 
 ### 7.2 日志
 
-| 路径 | 内容 |
-| --- | --- |
-| `.logs/live/launch.log` | 相机+雷达模式的一键启动日志 |
-| `.logs/live/camera_radio.log` | 相机+无线电模式的 ROS 日志 |
+| 路径                                | 内容                          |
+| ----------------------------------- | ----------------------------- |
+| `.logs/live/launch.log`             | 相机+雷达模式的一键启动日志   |
+| `.logs/live/camera_radio.log`       | 相机+无线电模式的 ROS 日志    |
 | `.logs/live/camera_radio_build.log` | 相机+无线电模式的容器编译日志 |
-| `.logs/live/build.log` | 一键启动的容器编译日志 |
-| `.logs/camera/pipeline.log` | 宿主相机流程日志 |
-| `.logs/camera/state.json` | 相机检测快照 |
-| `.logs/camera/pipeline.pid` | 相机进程 PID |
-| `.logs/tests/` | 集成测试各节点日志 |
+| `.logs/live/build.log`              | 一键启动的容器编译日志        |
+| `.logs/camera/pipeline.log`         | 宿主相机流程日志              |
+| `.logs/camera/state.json`           | 相机检测快照                  |
+| `.logs/camera/pipeline.pid`         | 相机进程 PID                  |
+| `.logs/tests/`                      | 集成测试各节点日志            |
 
 ---
 
 ## 8. 配置速查
 
-| 文件 | 关键内容 |
-| --- | --- |
-| `src/lidar/localization/config/radar.yaml` | `map`/`ws_scan`、雷达位姿、背景、前景、聚类、内部 KF |
-| `src/camera/pipeline/config/camera_pipeline.yaml` | 相机序列号/曝光/帧率、标定文件、模型、输出目录、`projection_point` |
-| `src/camera/calibration/config/laboratory.yaml` | 棋盘、内参、外参参考点、自动拍摄参数 |
-| `src/camera/bridge/config/camera_bridge.yaml` | `state.json` 路径、类别映射、超时 |
-| `src/fusion/kalman_filter/config/fusion.yaml` | `input_mode`（camera_lidar/camera_radio）、来源超时、漏检帧数、融合门限、场地到 map |
-| `src/radio/serial_receiver/config/radio.yaml` | 无线电设备、波特率、重连、诊断 |
-| `src/radio/serial_receiver/config/referee_map.yaml` | 裁判链路设备、场地变换、上报周期、决策阈值 |
+| 文件                                                | 关键内容                                                                            |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `src/lidar/localization/config/radar.yaml`          | `map`/`ws_scan`、雷达位姿、背景、前景、聚类、内部 KF                                |
+| `src/camera/pipeline/config/camera_pipeline.yaml`   | 相机序列号/曝光/帧率、标定文件、模型、输出目录、`projection_point`                  |
+| `src/camera/calibration/config/laboratory.yaml`     | 棋盘、内参、外参参考点、自动拍摄参数                                                |
+| `src/camera/bridge/config/camera_bridge.yaml`       | `state.json` 路径、类别映射、超时                                                   |
+| `src/fusion/kalman_filter/config/fusion.yaml`       | `input_mode`（camera_lidar/camera_radio）、来源超时、漏检帧数、融合门限、场地到 map |
+| `src/radio/serial_receiver/config/radio.yaml`       | 无线电设备、波特率、重连、诊断                                                      |
+| `src/radio/serial_receiver/config/referee_map.yaml` | 裁判链路设备、场地变换、上报周期、决策阈值                                          |
 
 单位：时间秒、距离米、角度度；方差为 m²；裁判上报坐标厘米。
 
@@ -603,10 +605,10 @@ rostopic echo /radar/referee_link/status
 
 脚本位于 `tests/serial_io.py`。它在容器内启动独立的 ROS master、正式无线电接收节点和正式裁判收发节点。系统创建两对虚拟串口（PTY），每对的一端由测试脚本持有，另一端交给对应节点。写入一端的字节能从另一端读出，所以脚本既可以模拟设备发消息，也可以检查节点真正写出的字节。运行时无需相机、雷达或 USB 串口。
 
-| 测试方向 | 脚本怎样模拟 | 通过条件 |
-|---|---|---|
-| 无线电 → ROS | 将一帧固定的 `0x0A01` 位置数据拆成两段写入无线电口 | 收到的六槽坐标依次为 (100,200)、(0,0)、(300,400)、(500,600)、(0,0)、(700,800)，单位厘米 |
-| 裁判系统 → ROS | 向另一串口写入 `0x0201` 身份帧 | 裁判状态话题报告机器人 ID 9、红方 |
+| 测试方向       | 脚本怎样模拟                                        | 通过条件                                                                                             |
+| -------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 无线电 → ROS   | 将一帧固定的 `0x0A01` 位置数据拆成两段写入无线电口  | 收到的六槽坐标依次为 (100,200)、(0,0)、(300,400)、(500,600)、(0,0)、(700,800)，单位厘米              |
+| 裁判系统 → ROS | 向另一串口写入 `0x0201` 身份帧                      | 裁判状态话题报告机器人 ID 9、红方                                                                    |
 | ROS → 裁判系统 | 模拟融合模块发布四辆车的位置，例如地图上的 (1,2) 米 | 从裁判口读到首个 `0x0305` 小地图帧，全部 57 字节与固定参考样本相同，涵盖米转厘米、坐标顺序和校验字节 |
 
 三项各打印一行 `PASS`，全部通过时命令退出码为 0。等待超时或数据不符时，脚本打印 `FAIL` 和失败环节，并以非零状态退出。参考帧来自仓库现有集成测试，预期值不依赖本次运行的节点编码器。无线电节点在项目中只接收。此测试覆盖串口软件链路，真实接线、设备波特率匹配和现场通信质量需要接入设备验证。
@@ -628,3 +630,98 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/替换为裁判系统设备
 3. 三项满足后显示 PASS，退出码为 0。到时未满足则退出码为 1。可同时查看裁判端小地图或接收日志确认对端接受了上报；本机写入计数只证明本机完成了写入。
 
 该测试直接使用设备发来的数据。只想离线回归时才使用上一节的 test-serial。
+
+分两种情况，不要混在一起：
+
+| 用途                                                              | 需要先放场地点云 PCD 吗                              |
+| ----------------------------------------------------------------- | ---------------------------------------------------- |
+| **相机-雷达手眼标定** `camera-lidar-calibration.sh capture/solve` | **不需要**                                           |
+| **项目 GICP 定位** `./start.sh`（`camera_lidar` 模式）            | **需要**，路径由 `radar.yaml` 的 `gicp_map_pcd` 指定 |
+
+## 手眼标定不需要地图
+
+标定用的是：
+
+- 刚体移动时，采图 mapper 现场累积的 `T_map_lidar` 位姿序列；
+- 相机对固定棋盘的 `solvePnP`。
+
+mapper 会自己从 `/ws_points_raw` 建临时地图，完全不走 `RM2026.pcd`。标定求出来的 `X = T_lidar_cam` 与场地地图无关，换任何一张场地图都不影响。
+
+## 跑项目定位才需要地图
+
+`src/lidar/localization/config/radar.yaml` 里现在是：
+
+```yaml
+mode: gicp
+gicp_map_pcd: config/RM2026.pcd
+```
+
+所以 `config/RM2026.pcd` 必须存在。当前状态：
+
+- `src/lidar/localization/config/RM2026.pcd`：已经是 2026-12-01 采图得到的 189,350 点地图；
+- 原官方图备份：`src/lidar/localization/config/backup/RM2026.pcd.20261201_220135`；
+- 原官方图另一份：`/home/mindu/T-DT_Radar/config/RM2026.pcd`。
+
+工作区里**没有名为 2027 的 PCD**。项目叫“2027 雷达站”，但工程原来用的地图文件叫 `RM2026.pcd`（来自 T-DT）。如果你说的“2027 那个 PCD”是另一张官方 2027 场地图，需要你自己把它放进来：
+
+```bash
+cd /home/mindu/ET3_CA016
+# 先备份当前采图地图
+cp src/lidar/localization/config/RM2026.pcd \
+   src/lidar/localization/config/backup/RM2026.pcd.captured-$(date +%Y%m%d_%H%M%S)
+
+# 放入 2027 地图（文件名随意，下面示例仍用 RM2026.pcd）
+cp /path/to/2027_map.pcd src/lidar/localization/config/RM2026.pcd
+```
+
+或者不覆盖文件，直接把 `radar.yaml` 改成指向你的 2027 地图：
+
+```yaml
+gicp_map_pcd: /work/et3_ws/path/to/2027_map.pcd
+```
+
+然后 `./start.sh` 时雷达链路会加载它。注意：只要换 `gicp_map_pcd`，`map` 坐标系的定义就跟着换，相机参考点、`fusion.yaml` 的 `field_to_map_*` 以及 `apply` 时的 `--lidar-map-pose` 都要按这张新图重新对应。
+
+
+
+
+
+ 之前上一个任务激光雷达采图的脚本是什么来着
+
+  Thought for 7s
+
+上一个任务是 scripts/lidar-capture.sh，它负责雷达采图/建图；主要文件：
+
+- scripts/lidar-capture.sh — 宿主机入口
+- scripts/lidar_capture.py — 英文 PyQt5 建图界面
+- scripts/lidar_capture_mapper.cpp — 增量 GICP 建图节点
+
+常用命令：
+
+cd /home/mindu/ET3_CA016
+
+./scripts/lidar-capture.sh              # 启动建图窗口（默认）
+./scripts/lidar-capture.sh status
+./scripts/lidar-capture.sh stop         # 停止（不保存）
+
+界面里点 Start mapping，缓慢移动雷达，点 Save map PCD。输出在：
+
+.logs/lidar_capture/lidar_map_*.pcd
+.logs/lidar_capture/lidar_map_*.yaml
+.logs/lidar_capture/lidar_map_*.png
+
+常用参数：
+
+--min-hits 3       # 行人过滤严格度
+--min-span 1.5     # 体素观测时间跨度
+--map-voxel 0.06
+--out-dir .logs/lidar_capture
+--no-driver        # 不自动拉起雷达驱动
+
+你之前最新采的那张是：
+
+.logs/lidar_capture/lidar_map_20261201_215707.pcd   # 189,350 点
+
+注意别和相机-雷达手眼标定的入口混淆，那个是：
+
+./scripts/camera-lidar-calibration.sh capture
