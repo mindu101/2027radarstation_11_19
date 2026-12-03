@@ -32,6 +32,7 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 链路模式切换 | 已实现 | `fusion.yaml input_mode: camera_lidar / camera_radio`；`start.sh` 自动选择 |
 | 相机+无线电模式 | 已实现 | 无雷达链路；无线电优先，相机回退；`camera_radio.launch` |
 | RViz 显示 | 已实现 | 激光雷达、相机观测、融合结果标记 |
+| Qt 相机+融合监控界面 | 已实现 | `camera-dashboard.sh`；右侧可配 `pcd_map`（红=LiDAR 轨迹，绿=相机检测）/ `camera_frame` / `field_image`；PCD 取自 `radar.yaml` 的 `gicp_map_pcd` |
 | 裁判 `0x0305` 小地图上报 | 已实现 | 从融合结果反变换到官方赛场坐标；精确字节测试通过 |
 | 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
 | 自主决策与主动指令 | 已实现 | 易伤/密码/装甲加固决策，发送 `0x0121`、`0x0297`；伪串口回归通过 |
@@ -184,8 +185,8 @@ cd /home/mindu/ET3_CA016
 `src/fusion/kalman_filter/config/fusion.yaml`：
 
 ```yaml
-input_mode: camera_radio   # 当前仓库配置：相机 + 无线电，无雷达链路
-# input_mode: camera_lidar # 相机 + 雷达（+ 可选无线电）
+input_mode: camera_lidar   # 当前仓库配置：相机 + 雷达（+ 可选无线电）
+# input_mode: camera_radio # 相机 + 无线电，无雷达链路
 ```
 
 修改后直接运行 `./start.sh`：
@@ -196,8 +197,7 @@ input_mode: camera_radio   # 当前仓库配置：相机 + 无线电，无雷达
 - 无线电有效时融合优先使用无线电，过期/缺失时使用相机。
 - 日志：`.logs/live/camera_radio.log`；RViz 配置：`src/camera/bridge/rviz/camera_radio.rviz`。
 
-当前配置是 `camera_radio`，所以 `./start.sh` 不会跑雷达链路。要验证上面的 GICP
-地图，可以改成 `camera_lidar`，或只跑雷达链路：
+当前配置是 `camera_lidar`，`./start.sh` 会跑雷达链路。只跑雷达链路可以用：
 
 ```bash
 ./scripts/container.sh launch rviz:=true \
@@ -214,7 +214,12 @@ input_mode: camera_radio   # 当前仓库配置：相机 + 无线电，无雷达
 ./scripts/container.sh test
 
 ./scripts/camera-pipeline.sh build|start|stop|restart|status|test
+./scripts/camera-dashboard.sh start|stop|status
 ```
+
+相机监控界面的右侧面板默认渲染当前 GICP PCD 地图（`pcd_map`）：
+红色是 `/radar/tracks` 的 LiDAR 轨迹，绿色是 `state.json` 的相机检测位置；
+可在 `src/camera/bridge/config/camera_dashboard.yaml` 改成 `camera_frame` 或 `field_image`。
 
 两个串口：
 

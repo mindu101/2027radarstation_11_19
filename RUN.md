@@ -318,8 +318,13 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 ```
 
 - 在 `et3` 容器内用 PyQt5 运行，使用宿主 X11；需要先启动相机/融合链路。
-- 左侧显示相机画面、检测框（`track_id`、类别映射后的 `B3/R3`、地图位置）；右侧用仓库根目录的 `field.jpg` 显示场地小地图，叠加 `/radar/fusion/targets` 的融合位置和速度箭头。
-- 小地图坐标使用 `fusion.yaml` 的 `field_length_m` / `field_width_m`；`Flip X` / `Flip Y` 可调整 `field.jpg` 与 `map` 的对应方向。
+- 左侧显示相机画面、检测框（`track_id`、类别映射后的 `B3/R3`、地图位置）。
+- 右侧内容由 `src/camera/bridge/config/camera_dashboard.yaml` 的 `minimap.source` 决定：
+  - `pcd_map`（当前配置）：渲染 `radar.yaml` 的 `localization.gicp_map_pcd`（当前为 `config/RM2026.pcd`，也可在 `minimap.pcd_path` 覆盖）；红色圆点是 `/radar/tracks` 的 LiDAR 轨迹，绿色圆点是 `state.json` 的相机检测位置。YOLO 检测框仍在左侧相机画面。
+  - `camera_frame`：显示最新的 `.logs/camera/frame-*.jpg`，不读取 `field.jpg`。
+  - `field_image`：用 `field.jpg` 显示场地小地图，叠加 `/radar/fusion/targets` 的融合位置和速度箭头。
+- `lidar.track_topic` 可改红色轨迹话题；`camera.state_file` / `camera.frame_dir` 可改相机数据路径。
+- `pcd_map` / `camera_frame` 在没有 ROS master 时也能打开（PCD 和相机帧从文件读取）；红色 LiDAR 轨迹需要 master 和 `/radar/tracks`，绿色相机位置需要相机流程更新 `state.json`。
 - 日志：`.logs/live/camera_dashboard.log`。
 
 `state.json` 关键字段：

@@ -1,0 +1,43 @@
+%YAML:1.0
+---
+camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [ 2.3690832912562842e+03, 0., 7.1531633229347699e+02, 0.,
+       2.3669061358410063e+03, 5.5668499432697229e+02, 0., 0., 1. ]
+distortion_coefficients: !!opencv-matrix
+   rows: 1
+   cols: 5
+   dt: d
+   data: [ -7.5789467690304743e-02, 1.9012521273587171e-01,
+       1.4664663024559091e-03, -4.6290725768234489e-04, 0. ]
+image_width: 1440
+image_height: 1080
+world_rvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ -9.2324001218962659e-01, -1.3566187513523151e+00,
+       -1.6100838528866681e+00 ]
+world_tvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ -3.6478446902595107e-01, 5.8445462010173053e-02,
+       2.1944802491671114e-01 ]
+transform_direction: map_to_camera
+source: lidar_hand_eye
+lidar_rvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ 1.2332119753632571e+00, 1.1268599127086447e+00,
+       1.1971107726161836e+00 ]
+lidar_tvec: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [ -1.5522058641170616e-01, -4.5520694831923753e-02,
+       -1.4265801329538758e-01 ]
+note: "map_to_camera = inverse(T_map_lidar_at_operating_pose * T_lidar_cam); the current camera pipeline uses a fixed camera pose, so this is valid only at the specified operating pose. camera_rotate_180=1 (the pipeline must use the same camera.rotate_180 setting)."

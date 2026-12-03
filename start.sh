@@ -172,6 +172,18 @@ if ! run_ros timeout --signal=INT 45s python3 /work/et3_ws/scripts/live_check.py
   echo '链路检查未通过，日志保留在 .logs/live/launch.log。' >&2
   exit 1
 fi
+
+# GICP 已对齐。自动把当前站位写回 GICP 初值和固定相机 profile，避免手动改 YAML。
+station_pose_file="$ROOT/.logs/live/station_pose.json"
+echo '[sync] 自动同步雷达站位到 GICP 初值和相机外参……'
+if run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/station_pose.py --timeout 8 > "$station_pose_file" 2>/dev/null; then
+  if ! /usr/bin/python3 "$ROOT/scripts/station_config.py" --pose-file "$station_pose_file"; then
+    echo '[sync] 警告：站位同步失败，沿用现有 GICP 初值和相机外参。' >&2
+  fi
+else
+  echo '[sync] 警告：读取 /radar/extrinsics 失败，沿用现有配置。' >&2
+fi
+
 if [[ "$use_camera" == true ]]; then
   # 相机检测在宿主机运行：容器里没有 OpenCV/CUDA/TensorRT，桥节点在容器内读取结果文件。
   "$ROOT/scripts/camera-pipeline.sh" start

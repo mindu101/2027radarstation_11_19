@@ -11,22 +11,31 @@
 """
 import json
 import math
+import os
 import sys
 import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import rospy
-from et3_vision_interface.msg import FusionTargetArray
+try:
+    from et3_vision_interface.msg import FusionTargetArray
+except Exception:  # message package not sourced / offline
+    FusionTargetArray = None
+try:
+    from et3_radar_msgs.msg import TargetStateArray
+except Exception:
+    TargetStateArray = None
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 PROJECT = Path(__file__).resolve().parents[1]
-STATE_FILE = PROJECT / ".logs/camera/state.json"
-FRAME_DIR = PROJECT / ".logs/camera"
-FIELD_IMAGE = PROJECT / "field.jpg"
 FUSION_CONFIG = PROJECT / "src/fusion/kalman_filter/config/fusion.yaml"
 BRIDGE_CONFIG = PROJECT / "src/camera/bridge/config/camera_bridge.yaml"
+DASHBOARD_CONFIG = PROJECT / "src/camera/bridge/config/camera_dashboard.yaml"
+RADAR_CONFIG = PROJECT / "src/lidar/localization/config/radar.yaml"
+LOCALIZATION_PACKAGE = PROJECT / "src/lidar/localization"
 
 SOURCE_NAMES = {0: "none", 1: "radio", 2: "cam+lidar", 3: "camera", 4: "lidar"}
 SOURCE_COLORS = {
@@ -46,6 +55,59 @@ def load_yaml(path):
     except Exception:
         return {}
 
+
+def project_path(value, fallback):
+    path = Path(str(value) if value else fallback).expanduser()
+    return path if path.is_absolute() else PROJECT / path
+
+
+def master_reachable(timeout=1.5):
+    import socket
+    import xmlrpc.client
+
+    class TimeoutTransport(xmlrpc.client.Transport):
+        def make_connection(self, host):
+            connection = super(TimeoutTransport, self).make_connection(host)
+            connection.timeout = timeout
+            return connection
+
+    uri = os.environ.get("ROS_MASTER_URI", "http://localhost:11311")
+    try:
+        proxy = xmlrpc.client.ServerProxy(uri, transport=TimeoutTransport())
+        code, _, _ = proxy.getSystemState("/camera_dashboard")
+        return code == 1
+    except Exception:
+        return False
+
+
+DASHBOARD_CFG = load_yaml(DASHBOARD_CONFIG)
+MINIMAP_CFG = DASHBOARD_CFG.get("minimap", {}) or {}
+MINIMAP_SOURCE = str(MINIMAP_CFG.get("source", "field_image")).strip().lower()
+if MINIMAP_SOURCE not in ("field_image", "camera_frame", "pcd_map"):
+    MINIMAP_SOURCE = "field_image"
+LIDAR_CFG = DASHBOARD_CFG.get("lidar", {}) or {}
+LIDAR_TRACK_TOPIC = str(LIDAR_CFG.get("track_topic", "/radar/tracks"))
+
+
+def resolve_pcd_path():
+    configured = str(MINIMAP_CFG.get("pcd_path", "") or "").strip()
+    if configured:
+        path = Path(configured).expanduser()
+        return path if path.is_absolute() else PROJECT / path
+    radar = load_yaml(RADAR_CONFIG)
+    localization = radar.get("localization", {}) or {}
+    pcd = str(localization.get("gicp_map_pcd", "config/RM2026.pcd"))
+    path = Path(pcd)
+    return path if path.is_absolute() else LOCALIZATION_PACKAGE / path
+
+
+PCD_PATH = resolve_pcd_path() if MINIMAP_SOURCE == "pcd_map" else None
+CAMERA_CFG = DASHBOARD_CFG.get("camera", {}) or {}
+FIELD_IMAGE = project_path(MINIMAP_CFG.get("field_image", "field.jpg"), "field.jpg")
+STATE_FILE = project_path(CAMERA_CFG.get("state_file", ".logs/camera/state.json"),
+                          ".logs/camera/state.json")
+FRAME_DIR = project_path(CAMERA_CFG.get("frame_dir", ".logs/camera"),
+                         ".logs/camera")
 
 FUSION_CFG = load_yaml(FUSION_CONFIG)
 BRIDGE_CFG = load_yaml(BRIDGE_CONFIG)
@@ -86,6 +148,127 @@ def read_state():
         return None
 
 
+def read_pcd_xyz(path):
+    """Minimal PCD reader for the dashboard: returns an (N,3) float array."""
+    header = {}
+    with open(path, "rb") as handle:
+        while True:
+            line = handle.readline()
+            if not line:
+                raise ValueError("unexpected EOF in PCD header")
+            text = line.decode("ascii", "ignore").strip()
+            if not text or text.startswith("#"):
+                continue
+            parts = text.split()
+            header[parts[0]] = parts[1:]
+            if parts[0] == "DATA":
+                data_type = parts[1].lower()
+                break
+        fields = header.get("FIELDS", [])
+        sizes = [int(value) for value in header.get("SIZE", [])]
+        kinds = header.get("TYPE", [])
+        counts = [int(value) for value in header.get("COUNT", ["1"] * len(fields))]
+        if len(fields) != len(sizes) or len(fields) != len(kinds):
+            raise ValueError("invalid PCD FIELDS/SIZE/TYPE")
+        for name in ("x", "y", "z"):
+            if name not in fields:
+                raise ValueError("PCD has no %s field" % name)
+        count = int(header["POINTS"][0])
+        point_step = sum(size * number for size, number in zip(sizes, counts))
+        if data_type == "binary":
+            offsets = {}
+            formats = {}
+            offset = 0
+            for name, size, kind, number in zip(fields, sizes, kinds, counts):
+                offsets[name] = offset
+                formats[name] = (kind.upper(), size)
+                offset += size * number
+
+            def numpy_type(kind, size):
+                mapping = {
+                    ("F", 4): "<f4", ("F", 8): "<f8",
+                    ("U", 1): "u1", ("U", 2): "u2", ("U", 4): "u4", ("U", 8): "u8",
+                    ("I", 1): "i1", ("I", 2): "i2", ("I", 4): "i4", ("I", 8): "i8",
+                }
+                return mapping[(kind, size)]
+
+            dtype = np.dtype({
+                "names": ["x", "y", "z"],
+                "formats": [numpy_type(*formats[name]) for name in ("x", "y", "z")],
+                "offsets": [offsets[name] for name in ("x", "y", "z")],
+                "itemsize": point_step,
+            })
+            raw = handle.read(count * point_step)
+            if len(raw) < count * point_step:
+                raise ValueError("truncated PCD binary data")
+            values = np.frombuffer(raw, dtype=dtype, count=count)
+            points = np.stack([values[name].astype(np.float64)
+                               for name in ("x", "y", "z")], axis=1)
+        elif data_type == "ascii":
+            indices = [fields.index(name) for name in ("x", "y", "z")]
+            rows = []
+            for line in handle:
+                parts = line.split()
+                if len(parts) >= len(fields):
+                    rows.append([float(parts[index]) for index in indices])
+            points = np.asarray(rows, dtype=np.float64)
+        else:
+            raise ValueError("unsupported PCD DATA type: " + data_type)
+    finite = np.isfinite(points).all(axis=1)
+    return points[finite]
+
+
+def render_pcd_map(path, max_dimension=1400):
+    """Render the PCD top-down (x-y) to a QPixmap plus map bounds."""
+    points = read_pcd_xyz(path)
+    if len(points) == 0:
+        raise ValueError("empty PCD: %s" % path)
+    x = points[:, 0]
+    y = points[:, 1]
+    z = points[:, 2]
+    x_min, x_max = float(x.min()), float(x.max())
+    y_min, y_max = float(y.min()), float(y.max())
+    pad_x = max((x_max - x_min) * 0.03, 0.2)
+    pad_y = max((y_max - y_min) * 0.03, 0.2)
+    x_min -= pad_x
+    x_max += pad_x
+    y_min -= pad_y
+    y_max += pad_y
+    dx = max(x_max - x_min, 1e-6)
+    dy = max(y_max - y_min, 1e-6)
+    if dx >= dy:
+        width = max_dimension
+        height = max(200, int(round(max_dimension * dy / dx)))
+    else:
+        height = max_dimension
+        width = max(200, int(round(max_dimension * dx / dy)))
+    width = min(width, 2000)
+    height = min(height, 2000)
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    image[:, :] = (14, 20, 28)
+    pixel_x = ((x - x_min) / dx * (width - 1)).astype(np.int32)
+    pixel_y = ((y_max - y) / dy * (height - 1)).astype(np.int32)
+    inside = ((pixel_x >= 0) & (pixel_x < width) &
+              (pixel_y >= 0) & (pixel_y < height))
+    pixel_x = pixel_x[inside]
+    pixel_y = pixel_y[inside]
+    values = z[inside]
+    if len(values):
+        low, high = np.percentile(values, [1.0, 99.0])
+        if high - low < 1e-6:
+            high = low + 1.0
+        ratio = np.clip((values - low) / (high - low), 0.0, 1.0)
+        # Muted blue-gray palette so red/green target dots stand out.
+        low_color = np.array([58, 76, 104], dtype=np.float64)
+        high_color = np.array([190, 205, 225], dtype=np.float64)
+        colors = (low_color[None, :] +
+                  ratio[:, None] * (high_color - low_color)[None, :]).astype(np.uint8)
+        image[pixel_y, pixel_x] = colors
+    qimage = QtGui.QImage(image.data, width, height, image.strides[0],
+                          QtGui.QImage.Format_RGB888).copy()
+    return QtGui.QPixmap.fromImage(qimage), (x_min, x_max, y_min, y_max)
+
+
 class CameraView(QtWidgets.QWidget):
     """相机画面 + 检测框。"""
 
@@ -123,7 +306,7 @@ class CameraView(QtWidgets.QWidget):
         if self.pixmap is None or self.pixmap.isNull():
             painter.setPen(QtGui.QColor("#8a93a5"))
             painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
-                             "等待 /camera_lidarstation 图像……")
+                             "Waiting for /camera_lidarstation image...")
             painter.end()
             return
         rect = self._image_rect()
@@ -177,17 +360,45 @@ class CameraView(QtWidgets.QWidget):
 
 
 class MinimapView(QtWidgets.QWidget):
-    """field.jpg 小地图 + 融合位置。"""
+    """field.jpg 小地图 + 融合位置，或当前相机帧（由 YAML 配置）。"""
 
-    def __init__(self):
+    def __init__(self, source="field_image"):
         super().__init__()
         self.setMinimumSize(460, 360)
-        self.field_pixmap = QtGui.QPixmap(str(FIELD_IMAGE))
+        self.source = (source if source in ("field_image", "camera_frame", "pcd_map")
+                       else "field_image")
+        self.field_pixmap = (QtGui.QPixmap(str(FIELD_IMAGE))
+                             if self.source == "field_image" else QtGui.QPixmap())
+        self.camera_pixmap = None
+        self.camera_sequence = -1
+        self.pcd_pixmap = None
+        self.pcd_bounds = None
+        self.pcd_label = ""
+        self.lidar_tracks = []
         self.fusion_targets = []
         self.camera_targets = []
         self.flip_x = False
         self.flip_y = True
         self.sequence = -1
+
+    def set_camera_frame(self, pixmap, sequence=-1):
+        if self.source != "camera_frame":
+            return
+        self.camera_pixmap = pixmap
+        self.camera_sequence = sequence
+        self.update()
+
+    def set_pcd_map(self, pixmap, bounds, label=""):
+        if self.source != "pcd_map":
+            return
+        self.pcd_pixmap = pixmap
+        self.pcd_bounds = bounds
+        self.pcd_label = label
+        self.update()
+
+    def set_lidar_tracks(self, tracks):
+        self.lidar_tracks = tracks or []
+        self.update()
 
     def set_flip(self, flip_x, flip_y):
         self.flip_x = bool(flip_x)
@@ -200,10 +411,18 @@ class MinimapView(QtWidgets.QWidget):
     def set_camera_targets(self, targets):
         self.camera_targets = targets or []
 
+    def _active_pixmap(self):
+        if self.source == "camera_frame":
+            return self.camera_pixmap
+        if self.source == "pcd_map":
+            return self.pcd_pixmap
+        return self.field_pixmap
+
     def _image_rect(self):
-        if self.field_pixmap.isNull():
+        pixmap = self._active_pixmap()
+        if pixmap is None or pixmap.isNull():
             return self.rect()
-        pw, ph = self.field_pixmap.width(), self.field_pixmap.height()
+        pw, ph = pixmap.width(), pixmap.height()
         if pw <= 0 or ph <= 0:
             return self.rect()
         scale = min(self.width() / pw, self.height() / ph)
@@ -230,12 +449,41 @@ class MinimapView(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         painter.fillRect(self.rect(), QtGui.QColor("#12161d"))
         rect = self._image_rect()
+        if self.source == "camera_frame":
+            if self.camera_pixmap is not None and not self.camera_pixmap.isNull():
+                painter.drawPixmap(rect, self.camera_pixmap)
+            else:
+                painter.setPen(QtGui.QColor("#8a93a5"))
+                painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
+                                 "Waiting for a camera frame...\n"
+                                 ".logs/camera/frame-*.jpg")
+            painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
+            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+            self._draw_camera_frame_label(painter, rect)
+            painter.end()
+            return
+
+        if self.source == "pcd_map":
+            if self.pcd_pixmap is not None and not self.pcd_pixmap.isNull():
+                painter.drawPixmap(rect, self.pcd_pixmap)
+            else:
+                painter.setPen(QtGui.QColor("#8a93a5"))
+                painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
+                                 "PCD map not available\n"
+                                 "set minimap.pcd_path or radar.yaml gicp_map_pcd")
+            painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
+            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+            self._draw_pcd_targets(painter)
+            self._draw_pcd_legend(painter, rect)
+            painter.end()
+            return
+
         if not self.field_pixmap.isNull():
             painter.drawPixmap(rect, self.field_pixmap)
         else:
             painter.setPen(QtGui.QColor("#8a93a5"))
             painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
-                             f"找不到场地图片 {FIELD_IMAGE.name}")
+                             f"Field image not found: {FIELD_IMAGE.name}")
         painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
         painter.drawRect(rect.adjusted(0, 0, -1, -1))
 
@@ -243,6 +491,116 @@ class MinimapView(QtWidgets.QWidget):
         self._draw_fusion_targets(painter)
         self._draw_legend(painter, rect)
         painter.end()
+
+    def _draw_camera_frame_label(self, painter, rect):
+        label = "camera frame"
+        if self.camera_sequence >= 0:
+            label += f" · SEQ {self.camera_sequence}"
+        label += " · map overlay off"
+        font = QtGui.QFont(painter.font())
+        font.setPointSize(9)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(label) + 16
+        box = QtCore.QRectF(rect.left() + 8, rect.top() + 8, width, 22)
+        painter.fillRect(box, QtGui.QColor(8, 12, 18, 200))
+        painter.setPen(QtGui.QColor("#e8edf5"))
+        painter.drawText(box, QtCore.Qt.AlignCenter, label)
+
+    def _to_widget_pcd(self, x_m, y_m):
+        rect = self._image_rect()
+        if self.pcd_bounds is None:
+            return QtCore.QPointF(rect.center())
+        x_min, x_max, y_min, y_max = self.pcd_bounds
+        x_ratio = (x_m - x_min) / max(x_max - x_min, 1e-9)
+        y_ratio = (y_max - y_m) / max(y_max - y_min, 1e-9)
+        return QtCore.QPointF(rect.left() + x_ratio * rect.width(),
+                              rect.top() + y_ratio * rect.height())
+
+    def _inside_pcd(self, x_m, y_m):
+        if self.pcd_bounds is None:
+            return False
+        x_min, x_max, y_min, y_max = self.pcd_bounds
+        return x_min <= x_m <= x_max and y_min <= y_m <= y_max
+
+    def _draw_point_label(self, painter, point, text):
+        font = QtGui.QFont(painter.font())
+        font.setPointSize(8)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(text) + 8
+        height = metrics.height() + 2
+        box = QtCore.QRectF(point.x() + 9, point.y() - height / 2.0, width, height)
+        if box.right() > self.width() - 4:
+            box.moveLeft(point.x() - width - 9)
+        painter.fillRect(box, QtGui.QColor(0, 0, 0, 185))
+        painter.setPen(QtGui.QColor("#ffffff"))
+        painter.drawText(box, QtCore.Qt.AlignCenter, text)
+
+    def _draw_pcd_targets(self, painter):
+        # Red: confirmed LiDAR tracks from /radar/tracks.
+        painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
+        painter.setBrush(QtGui.QBrush(QtGui.QColor("#ff4d4d")))
+        for track in self.lidar_tracks:
+            position = getattr(track, "position", None)
+            if position is None:
+                continue
+            try:
+                x_m, y_m = float(position.x), float(position.y)
+            except (TypeError, ValueError):
+                continue
+            if not self._inside_pcd(x_m, y_m):
+                continue
+            point = self._to_widget_pcd(x_m, y_m)
+            painter.drawEllipse(point, 7, 7)
+            self._draw_point_label(painter, point,
+                                   "L%s" % getattr(track, "id", "?"))
+        # Green: camera detections from state.json (map metres).
+        painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
+        painter.setBrush(QtGui.QBrush(QtGui.QColor("#39e36f")))
+        for target in self.camera_targets:
+            position = target.get("position")
+            if not isinstance(position, list) or len(position) != 2:
+                continue
+            try:
+                x_m, y_m = float(position[0]), float(position[1])
+            except (TypeError, ValueError):
+                continue
+            if not self._inside_pcd(x_m, y_m):
+                continue
+            point = self._to_widget_pcd(x_m, y_m)
+            painter.drawEllipse(point, 6, 6)
+            self._draw_point_label(painter, point,
+                                   "C%s" % target.get("track_id", "?"))
+
+    def _draw_pcd_legend(self, painter, rect):
+        font = QtGui.QFont(painter.font())
+        font.setPointSize(8)
+        painter.setFont(font)
+        entries = [("LiDAR", QtGui.QColor("#ff4d4d")),
+                   ("Camera", QtGui.QColor("#39e36f"))]
+        title = "PCD map" + ((" · " + self.pcd_label) if self.pcd_label else "")
+        panel_width = 170
+        panel_height = 22 + 16 * len(entries)
+        x = rect.left() + 8
+        y = rect.bottom() - panel_height - 8
+        painter.fillRect(QtCore.QRectF(x, y, panel_width, panel_height),
+                         QtGui.QColor(8, 12, 18, 210))
+        painter.setPen(QtGui.QPen(QtGui.QColor("#465062"), 1))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawRect(QtCore.QRectF(x, y, panel_width, panel_height))
+        painter.setPen(QtGui.QColor("#e8edf5"))
+        painter.drawText(QtCore.QRectF(x + 8, y + 4, panel_width - 12, 15),
+                         QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, title)
+        row_y = y + 22
+        for name, color in entries:
+            painter.setBrush(QtGui.QBrush(color))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1))
+            painter.drawEllipse(QtCore.QPointF(x + 12, row_y + 6), 5, 5)
+            painter.setPen(QtGui.QColor("#d8deea"))
+            painter.drawText(QtCore.QRectF(x + 24, row_y, panel_width - 30, 14),
+                             QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, name)
+            row_y += 16
 
     def _draw_camera_targets(self, painter):
         pen = QtGui.QPen(QtGui.QColor(220, 235, 255, 190), 2)
@@ -342,8 +700,9 @@ class MinimapView(QtWidgets.QWidget):
 
 
 class DashboardWindow(QtWidgets.QMainWindow):
-    def __init__(self):
+    def __init__(self, ros_ready=True):
         super().__init__()
+        self.ros_ready = bool(ros_ready)
         self.setWindowTitle("ET3 Camera + Fusion Monitor")
         self.resize(1500, 900)
         self.setStyleSheet(
@@ -355,12 +714,19 @@ class DashboardWindow(QtWidgets.QMainWindow):
         )
         self._lock = threading.Lock()
         self._fusion_targets = []
+        self._lidar_tracks = []
         self._last_sequence = -1
         self._last_pixmap = None
         self._last_state = {}
 
         self.camera_view = CameraView()
-        self.minimap = MinimapView()
+        self.minimap = MinimapView(MINIMAP_SOURCE)
+        if MINIMAP_SOURCE == "pcd_map":
+            try:
+                pcd_pixmap, pcd_bounds = render_pcd_map(PCD_PATH)
+                self.minimap.set_pcd_map(pcd_pixmap, pcd_bounds, PCD_PATH.name)
+            except Exception as error:
+                print("PCD map load failed: %s" % error, flush=True)
 
         camera_panel = QtWidgets.QWidget()
         camera_layout = QtWidgets.QVBoxLayout(camera_panel)
@@ -373,7 +739,13 @@ class DashboardWindow(QtWidgets.QMainWindow):
         map_panel = QtWidgets.QWidget()
         map_layout = QtWidgets.QVBoxLayout(map_panel)
         map_layout.setContentsMargins(4, 8, 8, 8)
-        map_title = QtWidgets.QLabel("Fusion minimap  ·  field.jpg")
+        if MINIMAP_SOURCE == "pcd_map":
+            map_title = QtWidgets.QLabel(
+                "PCD map  ·  " + (PCD_PATH.name if PCD_PATH else "?"))
+        elif MINIMAP_SOURCE == "camera_frame":
+            map_title = QtWidgets.QLabel("Camera frame  ·  latest frame-*.jpg")
+        else:
+            map_title = QtWidgets.QLabel("Fusion minimap  ·  field.jpg")
         map_title.setObjectName("panelTitle")
         map_layout.addWidget(map_title)
         map_layout.addWidget(self.minimap, 1)
@@ -381,13 +753,22 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self.flip_x = QtWidgets.QCheckBox("Flip X")
         self.flip_y = QtWidgets.QCheckBox("Flip Y")
         self.flip_y.setChecked(True)
+        if MINIMAP_SOURCE in ("camera_frame", "pcd_map"):
+            self.flip_x.setEnabled(False)
+            self.flip_y.setEnabled(False)
         reset_view = QtWidgets.QPushButton("Reset view")
         controls.addWidget(self.flip_x)
         controls.addWidget(self.flip_y)
         controls.addWidget(reset_view)
         controls.addStretch(1)
         map_layout.addLayout(controls)
-        hint = QtWidgets.QLabel("○ camera detection    ● fused target")
+        if MINIMAP_SOURCE == "pcd_map":
+            hint_text = "● red LiDAR track    ● green camera detection"
+        elif MINIMAP_SOURCE == "camera_frame":
+            hint_text = "camera frame · detection boxes are in the left panel"
+        else:
+            hint_text = "○ camera detection    ● fused target"
+        hint = QtWidgets.QLabel(hint_text)
         hint.setObjectName("hint")
         map_layout.addWidget(hint)
 
@@ -399,7 +780,7 @@ class DashboardWindow(QtWidgets.QMainWindow):
         splitter.setSizes([900, 600])
         self.setCentralWidget(splitter)
 
-        self.status = QtWidgets.QLabel("等待相机快照……")
+        self.status = QtWidgets.QLabel("Waiting for camera snapshot...")
         self.statusBar().addWidget(self.status, 1)
 
         self.flip_x.toggled.connect(self._apply_flip)
@@ -407,8 +788,14 @@ class DashboardWindow(QtWidgets.QMainWindow):
         reset_view.clicked.connect(self._reset_view)
         self._apply_flip()
 
-        self.subscriber = rospy.Subscriber(
-            "/radar/fusion/targets", FusionTargetArray, self._on_fusion, queue_size=1)
+        self.subscriber = None
+        if self.ros_ready and FusionTargetArray is not None:
+            self.subscriber = rospy.Subscriber(
+                "/radar/fusion/targets", FusionTargetArray, self._on_fusion, queue_size=1)
+        self.lidar_subscriber = None
+        if self.ros_ready and TargetStateArray is not None:
+            self.lidar_subscriber = rospy.Subscriber(
+                LIDAR_TRACK_TOPIC, TargetStateArray, self._on_lidar_tracks, queue_size=1)
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(100)
@@ -423,6 +810,10 @@ class DashboardWindow(QtWidgets.QMainWindow):
     def _on_fusion(self, message):
         with self._lock:
             self._fusion_targets = list(message.targets)
+
+    def _on_lidar_tracks(self, message):
+        with self._lock:
+            self._lidar_tracks = list(message.targets)
 
     def _poll(self):
         state = read_state()
@@ -439,13 +830,17 @@ class DashboardWindow(QtWidgets.QMainWindow):
                     self._last_pixmap, state.get("targets", []),
                     (state.get("width", 0), state.get("height", 0)), sequence)
                 self.minimap.set_camera_targets(state.get("targets", []))
+                self.minimap.set_camera_frame(self._last_pixmap, sequence)
         with self._lock:
             fusion_targets = list(self._fusion_targets)
+            lidar_tracks = list(self._lidar_tracks)
         self.minimap.set_fusion_targets(fusion_targets)
+        self.minimap.set_lidar_tracks(lidar_tracks)
         self.minimap.update()
 
         if state is None:
-            self.status.setText("等待相机快照……  (./scripts/camera-pipeline.sh start)")
+            self.status.setText(
+                "Waiting for camera snapshot...  (./scripts/camera-pipeline.sh start)")
             self.status.setStyleSheet("color: #ff8f8f;")
             return
         timestamp_ms = float(state.get("timestamp_ms", 0) or 0)
@@ -459,26 +854,34 @@ class DashboardWindow(QtWidgets.QMainWindow):
             f"SEQ {self._last_sequence}   frame age {age:.2f}s   "
             f"calibrated={state.get('calibrated', False)}   "
             f"camera targets {len(camera_targets)}   "
+            f"lidar tracks {len(lidar_tracks)}   "
             f"fusion valid {len(valid_fusion)}   "
             f"source file: .logs/camera/state.json")
 
     def closeEvent(self, event):
         self.timer.stop()
-        try:
-            rospy.signal_shutdown("dashboard closed")
-        except Exception:
-            pass
+        if self.ros_ready:
+            try:
+                rospy.signal_shutdown("dashboard closed")
+            except Exception:
+                pass
         super().closeEvent(event)
 
 
 def main():
-    rospy.init_node("camera_dashboard", anonymous=True, disable_signals=True)
+    ros_ready = master_reachable() and FusionTargetArray is not None
+    if ros_ready:
+        rospy.init_node("camera_dashboard", anonymous=True, disable_signals=True)
+    else:
+        print("ROS master / fusion messages unavailable; starting dashboard offline.",
+              flush=True)
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling, True)
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication(sys.argv)
-    window = DashboardWindow()
-    spin_thread = threading.Thread(target=rospy.spin, daemon=True)
-    spin_thread.start()
+    window = DashboardWindow(ros_ready)
+    if ros_ready:
+        spin_thread = threading.Thread(target=rospy.spin, daemon=True)
+        spin_thread.start()
     window.show()
     return app.exec_()
 

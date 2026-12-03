@@ -23,12 +23,12 @@ localization:
   gicp_angular_grid_deg: 0.1     # 最远点栅格的角度分辨率，度
   gicp_voxel_size: 0.1           # 源点云和目标点云的体素边长，米；0 表示不降采样
   gicp_max_correspondence_distance: 1.0  # GICP 最大对应距离，米
-  gicp_fitness_threshold: 0.2    # 收敛判据；T-DT 原值 0.2
+  gicp_fitness_threshold: 0.45   # 收敛判据；采图地图实测约 0.36~0.40，T-DT 官方图为 0.2
   gicp_crop_min: [-1000.0, -1000.0, -1000.0]  # 雷达坐标系下的裁剪下限 (x,y,z)，米
   gicp_crop_max: [1000.0, 1000.0, 1000.0]     # 雷达坐标系下的裁剪上限 (x,y,z)，米
   # 可选的粗初值 T_map_lidar，避免雷达与场地点云相差过大时 GICP 不收敛。
-  gicp_initial_translation: [0.0, 0.0, 0.0]   # 雷达原点在 map 下的位置，米
-  gicp_initial_rpy_deg: [0.0, 0.0, 0.0]       # 雷达相对 map 的 roll/pitch/yaw，度
+  gicp_initial_translation: [0.08908, 1.13341, 0.70134]  # 由 start.sh 自动同步，无需手动填写，米
+  gicp_initial_rpy_deg: [4.11436, 4.66297, 13.53157]   # 由 start.sh 自动同步，无需手动填写，度
   background_duration: 4.0       # 开机后攒多久的点云来建静态背景（建议保证这几秒内场地里没人/车走动） | 原版对照：原 cloud_background.cpp: background_frames=40；10Hz 下约4s，但原按非空帧数，现按首帧至当前采集时间，非严格等价。
   background_min_frames: 5      # 至少攒够几帧才算建图完成，防止刚启动雷达断流导致背景没建全 | 原版对照：新增启动保护；原 background_frames=40 是完整采集帧数，不能直接改成此项的40。
   angular_grid_deg: 0.4         # 建背景时按角度分桶的网格大小，每个方向只留最远那个点（用来穿透偶尔挡路的障碍） | 原版对照：原 cloud_background.cpp: grid_size_deg=0.4，相同；旧 rad2deg 用 int 截断，新版用浮点换算，桶边界略有差异。
