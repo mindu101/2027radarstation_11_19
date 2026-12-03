@@ -121,8 +121,8 @@ cluster:
   low_min_points: 6               # 低频累积簇最少点数
   max_points: 10000               # 单簇最大点数，防止整面墙漏扣
   enable_size_filter: true        # true | false 是否按包围框尺寸过滤
-  min_size: [0.01, 0.01, 1.0]     # 尺寸下限 [水平长边, 水平短边, 高度]，米
-  max_size: [3.0, 3.0, 3.0]       # 尺寸上限 [水平长边, 水平短边, 高度]，米
+  min_size: [0.2, 0.2, 0.4]     # 尺寸下限 [水平长边, 水平短边, 高度]，米
+  max_size: [0.8, 0.65, 1.0]       # 尺寸上限 [水平长边, 水平短边, 高度]，米
   enable_ground_filter: true      # true | false 是否按包围框底部高度过滤
   min_bottom_height: -100         # 包围框底边最低 Z，米
   max_bottom_height: 500          # 包围框底边最高 Z，米
