@@ -294,6 +294,24 @@ def solve_board_pose(object_points, image_points, camera_matrix, distortion):
 # ---------------------------------------------------------------------------
 # capture
 # ---------------------------------------------------------------------------
+def detect_board_gated(gray, board_size, gate_width):
+    """Full-resolution board detection behind a cheap low-resolution gate.
+
+    findChessboardCorners on a 1440x1080 frame takes seconds when the board is
+    partly out of view. findChessboardCornersSB on a downscaled copy takes
+    ~15 ms, so the expensive detector only runs once the gate has seen the
+    board. The recorded corners always come from the full-resolution path.
+    """
+    if gate_width > 0 and gray.shape[1] > gate_width:
+        scale = gate_width / gray.shape[1]
+        small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        gate_found, _ = cv2.findChessboardCornersSB(
+            small, board_size, cv2.CALIB_CB_NORMALIZE_IMAGE)
+        if not gate_found:
+            return False, None
+    return cc.detect_board_corners(gray, board_size)
+
+
 def capture(args):
     config = yaml.safe_load(args.config.read_text(encoding='utf-8'))
     capture_settings = config['capture']
@@ -350,7 +368,7 @@ def capture(args):
                     frame.shape[1] != intrinsics.get('image_width', frame.shape[1]):
                 raise ValueError('camera frame size does not match the intrinsics file')
             gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            found, corners = cc.detect_board_corners(gray, board_size)
+            found, corners = detect_board_gated(gray, board_size, args.gate_width)
             board_error = None
             pose = None
             if found:
@@ -713,6 +731,9 @@ def build_parser():
     capture_parser.add_argument('--output', type=Path, default=None,
                                 help='board CSV output (default .logs/camera_lidar_calib/...)')
     capture_parser.add_argument('--max-reprojection-error', type=float, default=3.0)
+    capture_parser.add_argument('--gate-width', type=int, default=640,
+                                help='low-resolution pre-check width before the '
+                                     'full-resolution board detection; 0 disables it')
     capture_parser.add_argument('--min-interval', type=float, default=0.12)
     capture_parser.add_argument('--min-translation', type=float, default=0.02)
     capture_parser.add_argument('--min-rotation-deg', type=float, default=2.0)

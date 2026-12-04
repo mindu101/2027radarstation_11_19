@@ -34,6 +34,8 @@ capture:
     --max-samples N     Maximum accepted board samples (default 300)
     --save-images DIR   Also save accepted camera frames
     --rotate-180        Rotate preview/saved frames 180° (detection stays on raw pixels)
+    --gate-width PX     Low-resolution board pre-check width (default 640, 0 disables);
+                        the full-resolution detector only runs after the gate passes
     (other options are passed to scripts/camera_lidar_calibration.py capture)
 
 solve:
