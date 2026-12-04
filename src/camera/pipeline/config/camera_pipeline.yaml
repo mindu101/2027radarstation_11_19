@@ -15,7 +15,7 @@ camera:
    index: 0
    pixel_format: "BayerRG8"     # 与 camera/calibration/config/laboratory.yaml 保持一致
    bayer_conversion: "BayerRG"  # BayerBG / BayerRG / BayerGR / BayerGB，需与相机 CFA 一致
-   rotate_180: 1                # 相机物理倒装时旋转 180°（去畸变后旋转，同时镜像主点）；1 开启，0 关闭
+   rotate_180: 0               # 仅 ROS2 输入：旋转画面并镜像主点；海康直连忽略此项
    exposure_microseconds: 20000 # 0 保持当前值，负数自动曝光，正数为固定曝光微秒
    frame_rate_hz: 30            # 0 保持当前值，正数为目标帧率
    gain_db: 0                   # 0 保持当前值，负数自动增益

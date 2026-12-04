@@ -319,7 +319,8 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 - 只采数据：`capture --no-solve`；单独求解：
   `solve --board-data ... --lidar-poses ...`。
 - 标定板尺寸/内参来自 `config/laboratory.yaml` 和 `data/intrinsics.yaml`（当前 11×8、2 cm）。
-- **相机倒装**：`camera_pipeline.yaml` 设置 `camera.rotate_180: 1`（去畸变后旋转 180°，
+- **海康直连**：按原图方向标定，写回时不要加 `--camera-rotate-180`。
+- **仅 ROS2 旋转输入**：`camera_pipeline.yaml` 设置 `camera.rotate_180: 1`（去畸变后旋转 180°，
   同时镜像主点）；手眼 `apply` 必须加 `--camera-rotate-180`，把 `X_raw` 转成倒装相机
   的约定 `X_rot = X_raw · Rz(180°)`。采集预览可加 `--rotate-180`，只影响显示/截图，
   棋盘 PnP 仍用原始像素。
@@ -328,7 +329,6 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 
 ```bash
 ./scripts/camera-lidar-calibration.sh apply --yes \
-  --camera-rotate-180 \
   --lidar-map-pose 0 0 0 0 0 0
 ```
 
@@ -345,7 +345,7 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 `src/camera/calibration/data/extrinsics.yaml` 和 `laboratory.yaml` 现在由相机-雷达
 手眼标定写回（`source: lidar_hand_eye`），内参来自 `data/intrinsics.yaml`。它对应：
 
-- 相机倒装：`camera_pipeline.yaml` 的 `camera.rotate_180: 1`；
+- 旧外参采用旋转 180° 的约定；海康直连使用新标定的未旋转外参；
 - 固定雷达站的 `T_map_lidar`（写入时的 `--lidar-map-pose`）。
 
 雷达站或相机安装姿态变化后需要重新 `apply`。`config/laboratory.yaml` 里的参考点仍是

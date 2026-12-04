@@ -320,7 +320,7 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<stamp> \
 ./scripts/camera-lidar-calibration.sh solve     # 手动重解
 ./scripts/camera-lidar-calibration.sh apply \
   --lidar-map-pose X Y Z ROLL PITCH YAW \
-  --camera-rotate-180 --yes                     # 写回 profile
+  --yes                     # 海康直连：按原图方向写回 profile
 ./scripts/camera-lidar-calibration.sh status
 ```
 
@@ -328,7 +328,7 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<stamp> \
   `.logs/camera_lidar_calib/`；保持标定板固定，缓慢移动相机+雷达刚体；
   `--no-solve` 可只采集。
 - `apply`：把 `T_lidar_cam` 换算成当前站位的固定 camera profile；
-  `--camera-rotate-180` 对应 `camera_pipeline.yaml` 的 `camera.rotate_180: 1`。
+  仅在 ROS2 输入旋转时加 `--camera-rotate-180`，对应 `camera_pipeline.yaml` 的 `camera.rotate_180: 1`。
 - 结果为 `src/camera/calibration/data/lidar_extrinsics.yaml`。
 - 换地图或移动站位后，`start.sh` 会自动用这份手眼结果重算 profile。
 
@@ -496,7 +496,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 - 确认 `camera_pipeline.yaml` 的 `calibration.profile` 指向当前 `laboratory.yaml`；
 - 站位同步是否执行成功（看 `start.sh` 输出里的 `[sync]` 行，失败时会提示“沿用现有配置”）；
 - 换图后参考点失效，需要重做 `camera_calibration.py reference/extrinsics`；
-- 相机倒装时保持 `camera.rotate_180: 1` 与 `camera-lidar-calibration.sh apply --camera-rotate-180` 一致。
+- 海康直连不用旋转标志；仅在 ROS2 旋转输入时保持 `camera.rotate_180: 1` 与 `camera-lidar-calibration.sh apply --camera-rotate-180` 一致。
 
 ### 8.4 相机检测没起来
 

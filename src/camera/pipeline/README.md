@@ -55,6 +55,7 @@ camera:
    ros2_wait_timeout_ms: 1000
 ```
 
+- `source: "aravis"` 直接使用海康取图方向，不旋转画面。反投影直接用去畸变画面的检测点与同方向的外参。`rotate_180` 仅对 ROS2 输入生效。
 - `source: "ros2"` 时不再打开海康相机，改为订阅 ROS2 图像话题；图像在宿主机转成 BGR 后进入同一套 YOLO/ByteTrack/PnP 流程。
 - 支持 `sensor_msgs/msg/Image`（`rgb8`/`bgr8`/`rgba8`/`bgra8`/`mono8`）和 `sensor_msgs/msg/CompressedImage`（JPEG/PNG）。
 - 宿主机需要 ROS 2 环境（当前机器为 Jazzy）。`scripts/camera-pipeline.sh` 会在编译和启动前 source `/opt/ros/$ROS_DISTRO/setup.bash`；若编译时找不到 `rclcpp`/`sensor_msgs`，只保留 Aravis 模式。

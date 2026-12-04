@@ -68,9 +68,13 @@ def read_pose(args):
 
 
 def read_rotate_180():
-    text = CAMERA_YAML.read_text(encoding='utf-8')
-    match = re.search(r'^\s*rotate_180:\s*([01])', text, re.MULTILINE)
-    return bool(match and match.group(1) == '1')
+    storage = cv2.FileStorage(str(CAMERA_YAML), cv2.FILE_STORAGE_READ)
+    try:
+        camera = storage.getNode('camera')
+        return (camera.getNode('source').string() == 'ros2' and
+                camera.getNode('rotate_180').real() != 0)
+    finally:
+        storage.release()
 
 
 def read_initial_guess():
@@ -146,7 +150,7 @@ def current_world():
         storage.release()
 
 
-def raw_lidar_extrinsics(rotate_180):
+def raw_lidar_extrinsics():
     """Return (X_raw, input_path). input_path is None when a temp file is needed."""
     solved = CALIBRATION_DIR / 'data/lidar_extrinsics.yaml'
     if solved.is_file():
@@ -161,7 +165,7 @@ def raw_lidar_extrinsics(rotate_180):
     finally:
         storage.release()
     matrix = cal.read_lidar_extrinsics(profile)
-    if rotate_180 and 'camera_rotate_180=1' in note:
+    if 'camera_rotate_180=1' in note:
         # The current profile stores X_rot = X_raw * Rz(180); recover X_raw.
         rotate = np.eye(4)
         rotate[:3, :3] = cal.euler_to_rotation(0.0, 0.0, 180.0)
@@ -171,7 +175,7 @@ def raw_lidar_extrinsics(rotate_180):
 
 def update_camera_profile(pose, rotate_180, threshold_translation, threshold_rotation):
     x, y, z, roll, pitch, yaw = pose
-    X_raw, input_path = raw_lidar_extrinsics(rotate_180)
+    X_raw, input_path = raw_lidar_extrinsics()
     X_runtime = X_raw
     if rotate_180:
         rotate = np.eye(4)

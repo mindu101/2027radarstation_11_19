@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
 
     cv::Mat undistort_map_x;
     cv::Mat undistort_map_y;
-    const bool rotate_180 = read_optional<int>(camera_settings, "rotate_180", 0) != 0;
+    const bool rotate_180 = use_ros2 && read_optional<int>(camera_settings, "rotate_180", 0) != 0;
     if (!camera_matrix.empty() && !distortion_coefficients.empty()) {
         const cv::Size image_size(width, height);
         const cv::Mat new_camera_matrix = cv::getOptimalNewCameraMatrix(
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
         if (camera_matrix.empty()) {
             std::cerr << "警告：camera.rotate_180 已开启，但没有相机内参，无法调整主点." << std::endl;
         } else {
-            // 图像在去畸变后整体旋转 180°；等价于相机绕光轴转 180°。
+            // 标定采用去畸变后旋转 180° 的图像坐标，等价于相机绕光轴转 180°。
             // 主点随之镜像，外参必须按倒装相机的约定写入（见 camera_lidar_calibration.py apply --camera-rotate-180）。
             camera_matrix.at<double>(0, 2) = width - 1 - camera_matrix.at<double>(0, 2);
             camera_matrix.at<double>(1, 2) = height - 1 - camera_matrix.at<double>(1, 2);
