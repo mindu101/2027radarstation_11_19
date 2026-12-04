@@ -1,8 +1,0 @@
-目前已经完成了激光雷达模块，下面要完成相机模块和无线电模块（只是从一个串口里读，一直监听，有的话就用）和相机-激光雷达-无线电的融合
-把激光雷达的卡尔曼滤波器删了，直接按照实际位置来
-首先相机模块，相机需要标定外参和内参，对于内参，使用/home/mindu/radar_station/calibration的标定文件，做成标定的脚本，支持直接导入yaml和通过标定的脚本生成yaml文件
-对于外参，使用/home/mindu/T-DT_Radar/src/tdt_vision/calibrate/src的标定程序进行标定，把标定的方法偷了
-还支持一键导入，方便我测试实验室环境
-然后相机模块的主体使用/home/mindu/radar_station的相机模块，只保留海康相机的方法
-对于串口通信和通信后所做的事情，使用/home/mindu/radar_station_2027，这里面的通信
-对于相机-激光雷达-无线电融合，使用/home/mindu/T-DT_Radar的fusion

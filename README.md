@@ -131,7 +131,7 @@ docker/                        # compose 与串口挂载
 
 ## 4. 运行
 
-详见 [RUN.md](RUN.md)，最短流程：
+详见 [RUN.md](RUN.md)；脚本速查、采图 PCD 导入和后续处理见 [RUN2.md](RUN2.md)。最短流程：
 
 ```bash
 cd /home/mindu/ET3_CA016

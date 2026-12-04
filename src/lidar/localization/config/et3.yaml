@@ -77,8 +77,8 @@ localization:
   gicp_fitness_threshold: 0.45      # 收敛阈值；越小越严格
   gicp_crop_min: [-1000.0, -1000.0, -1000.0]  # 雷达系裁剪下限 (x,y,z)，米
   gicp_crop_max: [1000.0, 1000.0, 1000.0]     # 雷达系裁剪上限 (x,y,z)，米
-  gicp_initial_translation: [0.08908, 1.13341, 0.70134]  # 粗初值；start.sh 自动同步
-  gicp_initial_rpy_deg: [4.11436, 4.66297, 13.53157]     # 粗初值；start.sh 自动同步
+  gicp_initial_translation: [0.02049, 0.02037, -0.03232]  # 粗初值；start.sh 自动同步
+  gicp_initial_rpy_deg: [1.30971, -0.11272, 1.37772]     # 粗初值；start.sh 自动同步
 
   # ---- 背景来源 ----
   # 可选 background_source：live | map_pcd
