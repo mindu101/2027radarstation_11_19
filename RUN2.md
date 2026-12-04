@@ -1,96 +1,112 @@
-# RUN2：脚本操作手册与后续处理
+# RUN2：常用脚本怎么用
 
-汇总当前仓库里常用脚本的用法、产物位置，以及采图后如何把 PCD 导入定位链路。
-配置以全局 [et3.yaml](src/lidar/localization/config/et3.yaml) 为准；相机相关的
-`camera_pipeline.yaml`、`laboratory.yaml` 仍保持独立（格式/用途不同）。
+这份文档讲怎么启动和停止系统、怎么扫一张新地图并换进去、怎么标定相机，以及出问题时先查哪里。
 
-> 命令默认在仓库根目录执行：
->
-> ```bash
-> cd /home/mindu/ET3_CA016
-> ```
+命令默认在仓库根目录执行：
+
+```bash
+cd /home/mindu/ET3_CA016
+```
+
+先记住三件事：
+
+- 运行参数基本都在一个文件里：[et3.yaml](src/lidar/localization/config/et3.yaml)。改完要重启才生效，对照表见第 9 节。
+- 有两类文件不在 et3.yaml 里：相机检测的 `src/camera/pipeline/config/camera_pipeline.yaml`，和相机标定文件。标定目录里有两个同名的 `laboratory.yaml`：`src/camera/calibration/config/laboratory.yaml` 是标定时用的设置（棋盘尺寸、参考点坐标），`src/camera/calibration/data/laboratory.yaml` 是标定结果，相机运行时读的是它。
+- 宿主机上没有 ROS 命令（`rostopic`、`rosservice` 等），要进容器跑。下面凡是写“在容器里跑”的，都用这个写法，把最后一行换成要跑的命令：
+
+```bash
+docker compose -f docker/compose.yaml exec -T et3 bash -lc '
+  source /opt/ros/noetic/setup.bash
+  source /work/et3_ws/devel/setup.bash
+  rostopic list
+'
+```
+
+想要交互式的 shell，用 `./scripts/container.sh shell`。
 
 ---
 
 ## 0. 脚本速查
 
-| 脚本                                  | 用途                              | 常用命令                                            |
-| ------------------------------------- | --------------------------------- | --------------------------------------------------- |
-| `start.sh`                            | 一键启动雷达/相机/融合链路        | `./start.sh`、`./start.sh restart --no-build`       |
-| `scripts/start-camera-radio.sh`       | 相机+无线电模式（无雷达）         | `./scripts/start-camera-radio.sh`                   |
-| `scripts/container.sh`                | 容器内编译/启动/测试入口          | `./scripts/container.sh build`、`test`              |
-| `scripts/lidar-capture.sh`            | 雷达采图建 PCD                    | `./scripts/lidar-capture.sh`                        |
-| `scripts/camera-pipeline.sh`          | 宿主机相机检测进程                | `./scripts/camera-pipeline.sh start`                |
-| `scripts/camera-dashboard.sh`         | Qt 相机/融合监控界面              | `./scripts/camera-dashboard.sh start`               |
-| `scripts/camera_calibration.py`       | 相机内参/参考点外参               | `./scripts/camera_calibration.py status`            |
-| `scripts/extrinsic_calibration.sh`    | 相机外参快捷入口                  | `./scripts/extrinsic_calibration.sh`                |
-| `scripts/camera-lidar-calibration.sh` | 相机-雷达手眼标定                 | `./scripts/camera-lidar-calibration.sh capture`     |
-| `scripts/station_pose.py`             | 读取当前 `T_map_lidar`            | 容器内运行                                          |
-| `scripts/station_config.py`           | 同步站位到 GICP 初值/相机 profile | `python3 scripts/station_config.py --pose-file ...` |
-| `scripts/live_check.py`               | 实机数据流检查                    | 容器内运行                                          |
-| `scripts/stop_pipeline.py`            | 只停本工程处理链路                | 容器内运行                                          |
-| `scripts/verify-deploy.sh`            | 校验 Compose 挂载/串口组合        | `./scripts/verify-deploy.sh`                        |
-| `scripts/verify-models.sh`            | 校验相机模型文件                  | `./scripts/verify-models.sh`                        |
-| `scripts/configure-intellisense.sh`   | 生成 C++ 索引                     | Dev Container 内运行                                |
-| `scripts/ros-shell.sh`                | Dev Container 交互 shell          | Dev Container 终端                                  |
-| `open-vscode.sh`                      | 打开 Dev Container 工作区         | `./open-vscode.sh`                                  |
+| 想做什么 | 命令 |
+| --- | --- |
+| 启动整套系统 | `./start.sh` |
+| 改了配置后重启 | `./start.sh restart --no-build` |
+| 停止处理链路（雷达驱动保留） | `./start.sh stop` |
+| 看各部分是否正常 | `./start.sh status` |
+| 没有雷达，只用相机和无线电 | 把 et3.yaml 的 `fusion.input_mode` 改成 `camera_radio`，再 `./start.sh` |
+| 用雷达扫地图 | `./scripts/lidar-capture.sh` |
+| 相机内参、参考点外参 | `./scripts/camera_calibration.py status` |
+| 相机和雷达的手眼标定 | `./scripts/camera-lidar-calibration.sh capture` |
+| 相机检测进程（宿主机） | `./scripts/camera-pipeline.sh start` |
+| 监控界面 | `./scripts/camera-dashboard.sh start` |
+| 编译、进容器、跑测试 | `./scripts/container.sh build` / `shell` / `test` |
+| 检查部署和模型文件 | `./scripts/verify-deploy.sh`、`./scripts/verify-models.sh` |
 
 ---
 
-## 1. 日常启动与停止
+## 1. 启动和停止
 
-### 1.1 一键启动 `start.sh`
+### 1.1 一键启动
 
 ```bash
-./start.sh                        # 编译 + 确保真实点云 + 启动链路 + 相机 + RViz
+./start.sh                        # 编译、检查点云、启动链路、启动相机、打开 RViz
 ./start.sh --headless             # 不开 RViz
 ./start.sh --no-build             # 不重新编译
-./start.sh --no-camera            # 只跑雷达链路，不启动相机
-./start.sh restart --no-build     # 重启处理链路并重新加载配置/背景
-./start.sh status                 # 驱动、容器、相机、链路检查
-./start.sh stop                   # 只停本工程处理节点，保留雷达驱动和 Master
+./start.sh --no-camera            # 不启动相机检测
+./start.sh restart --no-build     # 重启处理链路（改了 et3.yaml 后用这个）
+./start.sh status                 # 看驱动、容器、相机、数据流是否正常
+./start.sh stop                   # 停止处理链路，雷达驱动和 ROS Master 保留
 ```
 
-行为要点：
+`./start.sh` 按顺序做这些事：
 
-- 读取 `et3.yaml` 的 `fusion.input_mode`：
+1. 在容器里增量编译，日志在 `.logs/live/build.log`。
+2. 检查雷达驱动和真实点云。网卡地址或路由丢了会自动恢复，这一步可能要你输入 sudo 密码。没有真实点云就直接停下，不会继续往下启动。
+3. 用 roslaunch 启动定位、前景、聚类、跟踪、相机桥和融合，日志在 `.logs/live/launch.log`。
+4. 等背景、前景和轨迹都有输出。
+5. 把当前雷达站位同步进 et3.yaml 和相机外参，见第 5 节。
+6. 启动宿主机上的相机检测进程，并确认 `/radar/camera/observations` 有消息。
 
-  - `camera_lidar`：启动雷达驱动、定位/前景/聚类/跟踪、相机桥、融合；
-  - `camera_radio`：自动转到 `scripts/start-camera-radio.sh`。
+et3.yaml 里的 `fusion.input_mode` 决定走哪条链路：
 
-- 串口节点由环境变量决定，不设置就不启动：
+- `camera_lidar`（现在的设置）：上面这条完整链路。
+- `camera_radio`：`start.sh` 直接转交给 `scripts/start-camera-radio.sh`，不启动雷达和定位。这条路径不认 `--no-camera`。
 
-  ```bash
-  export ET3_RADIO_TTY=/dev/serial/by-id/...      # 只读无线电
-  export ET3_REFEREE_TTY=/dev/serial/by-id/...    # 裁判上报
-  ```
+串口节点由环境变量决定，不设置就不启动无线电和裁判节点：
 
-- 链路就绪后自动执行站位同步：容器内 `station_pose.py` → 宿主机
-  `station_config.py`，把当前 `T_map_lidar` 写回 `et3.yaml` 的 GICP 初值和相机 profile。
+```bash
+export ET3_RADIO_TTY=/dev/serial/by-id/...      # 只读无线电
+export ET3_REFEREE_TTY=/dev/serial/by-id/...    # 裁判上报，读写
+```
 
-- 背景来源由 `localization.background_source` 决定：
+两个必须是不同的设备，否则脚本会报错退出。设备进了容器后固定叫 `/dev/ttyUSB0`（无线电）和 `/dev/ttyUSB1`（裁判），所以 et3.yaml 里的 `radio.device`、`referee_link.device` 不用跟着宿主机改。
 
-  - `map_pcd`：启动即加载 `background_pcd`，不需要空场；
-  - `live`：等待 `background_duration` 秒实时采集，期间场地尽量空置。
+背景来源由 `localization.background_source` 决定：
 
-### 1.2 相机+无线电模式
+- `map_pcd`（现在的设置）：启动时直接读 `background_pcd`，不用清场。
+- `live`：配准成功后，现场采 `background_duration` 秒当背景，这几秒里场地要空着。
+
+### 1.2 相机加无线电模式
+
+这个模式不用雷达，也不用定位。先把 et3.yaml 的 `fusion.input_mode` 改成 `camera_radio`，再运行：
 
 ```bash
 ./scripts/start-camera-radio.sh [start|restart|stop|status] [--headless] [--no-build]
 ```
 
-前置：`et3.yaml` 中 `fusion.input_mode: camera_radio`。该模式不启动雷达、定位和采图。
+`input_mode` 不是 `camera_radio` 时，这个脚本会拒绝启动（`stop` 和 `status` 除外）。
 
 ### 1.3 只操作容器
 
 ```bash
-./scripts/container.sh build     # 容器内 catkin_make
-./scripts/container.sh shell     # 容器内交互 shell
-./scripts/container.sh launch    # 直接 roslaunch radar.launch
+./scripts/container.sh build     # 容器内编译（catkin_make）
+./scripts/container.sh shell     # 进容器的交互 shell
+./scripts/container.sh launch    # 只跑 roslaunch radar.launch，不带 start.sh 的检查
 ./scripts/container.sh stop      # 停止 et3 和 camera 容器
 ```
 
-手动调试雷达链路时常用：
+手动调试雷达链路时，可以只开一部分节点：
 
 ```bash
 ./scripts/container.sh launch rviz:=true \
@@ -98,259 +114,274 @@
   camera_bridge:=false fusion:=false
 ```
 
-可传的 launch 参数：`rviz:=true|false`、`radio_receiver:=`、`referee_report:=`、
-`camera_bridge:=`、`fusion:=`、`config:=/path/et3.yaml`、`namespace:=radar`。
+`radar.launch` 的参数：`rviz`、`radio_receiver`、`referee_report`、`camera_bridge`、`fusion`、`config`（换一份 et3.yaml）、`namespace`（默认 `radar`）。
 
 ### 1.4 开发环境
 
 ```bash
-./open-vscode.sh                 # 宿主机：用 Dev Container 打开工作区
-./scripts/ros-shell.sh           # Dev Container 集成终端
-./scripts/configure-intellisense.sh   # 容器内 /work/et3_ws 下生成 compile_commands.json
+./open-vscode.sh                      # 宿主机：用 Dev Container 打开工程
+./scripts/ros-shell.sh                # Dev Container 里的终端自动加载 ROS 环境
+./scripts/configure-intellisense.sh   # Dev Container 里生成 C++ 索引
 ```
 
 ---
 
-## 2. 雷达采图 → 生成 PCD → 导入定位
+## 2. 扫一张新地图，并换进定位
 
-这是最常做的后续处理。采图工具独立于在线链路，不会改节点。
+定位需要一张场地点云（PCD）。采图工具是独立的，不会改动在线链路的任何节点。
 
 ### 2.1 采图
 
 ```bash
-./scripts/lidar-capture.sh                 # 启动 mapper + Qt 映射窗口
-./scripts/lidar-capture.sh status          # 查看 mapper / GUI / 驱动
-./scripts/lidar-capture.sh check           # 检查 /ws_points_raw 是否有真实点云
-./scripts/lidar-capture.sh check-mapper    # 等待 mapper 状态话题
-./scripts/lidar-capture.sh stop            # 停止（未保存的图会丢失）
+./scripts/lidar-capture.sh                 # 启动建图程序和 Qt 窗口
+./scripts/lidar-capture.sh status          # 看建图程序、窗口、驱动
+./scripts/lidar-capture.sh check           # 检查 /ws_points_raw 有没有真实点云
+./scripts/lidar-capture.sh check-mapper    # 等建图程序的状态话题
+./scripts/lidar-capture.sh stop            # 停止。没保存的地图会丢
 ```
 
-常用参数：
+脚本会先检查点云，没有的话自动拉起雷达驱动（可能要 sudo 密码）。建图程序第一次运行会编译，之后源码没变就直接用。
 
-| 参数                               | 默认                             | 说明                                       |
-| ---------------------------------- | -------------------------------- | ------------------------------------------ |
-| `--topic`                          | `/ws_points_raw`                 | 原始点云话题                               |
-| `--out-dir`                        | `.logs/lidar_capture`            | PCD/YAML/PNG 输出目录                      |
-| `--min-hits`                       | `3`                              | 体素至少被 N 帧观测到才保留（过滤行人）    |
-| `--min-span`                       | `1.5`                            | 体素至少要持续观测的秒数                   |
-| `--map-voxel`                      | `0.06`                           | 地图体素边长，米                           |
-| `--match-voxel` / `--source-voxel` | `0.2` / `0.15`                   | GICP 目标/源体素                           |
-| `--min-range` / `--max-range`      | `0.5` / `30`                     | 距离裁剪，米                               |
-| `--fitness-threshold`              | `0.15`                           | GICP 跟踪 fitness 阈值                     |
-| `--carve`                          | 关                               | 自由空间雕刻（高级）                       |
-| `--no-driver`                      | 关                               | 不自动拉起雷达驱动                         |
-| `--skip-check`                     | 关                               | 跳过启动前的点云检查                       |
-| `--no-gui`                         | 关                               | 只跑 mapper，不开窗口                      |
-| `--start-enabled`                  | 关                               | 启动即开始建图（默认暂停）                 |
-| `--pose-log PATH`                  | 空                               | 输出 `map<-ws_scan` 位姿 CSV（手眼标定用） |
-| `--driver-root DIR`                | `/home/mindu/radar/radar_docker` | 雷达驱动工程                               |
+窗口里的操作：
 
-窗口操作：
+1. 先确认左侧能看到原始点云和帧率。
+2. 把雷达放在**你想当作地图原点的位置**，再点 **Start mapping**。地图原点就是这一刻雷达所在的位置和朝向。
+3. 缓慢移动雷达，盯着 **GICP fitness** 和 **Stable points**。顶部状态为 `tracking weak - move slower` 就放慢，`tracking lost` 就先暂停或点 **Clear map** 重来。
+4. 点 **Save map PCD** 保存。**Clear map** 清空重来。
+5. 关闭窗口会暂停建图，但建图程序还在后台运行，要彻底结束请用 `stop`。
 
-1. 确认左侧状态里能看到原始点云；
-2. 点 **Start mapping**，缓慢移动雷达（建议先停在工作站位再按 Start，使地图原点尽量落在工作位置）；
-3. 观察 **GICP fitness**、**Stable points**；
-4. 点 **Save map PCD** 保存；**Clear map** 清空重来；
-5. 关闭窗口或 `./scripts/lidar-capture.sh stop` 结束。
+保存的是“稳定点”：只有在至少 `--min-hits` 帧里出现过、并且持续观测了至少 `--min-span` 秒的体素才会保留，走动的人因此被滤掉。
 
-无人值守采图：
+常用参数，都加在 `./scripts/lidar-capture.sh` 后面：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--topic` | `/ws_points_raw` | 原始点云话题 |
+| `--out-dir` | `.logs/lidar_capture` | 输出目录，必须在仓库里 |
+| `--min-hits` | `3` | 体素至少被几帧看到才保留 |
+| `--min-span` | `1.5` | 体素至少持续观测几秒才保留 |
+| `--map-voxel` | `0.06` | 地图体素边长，米 |
+| `--match-voxel` / `--source-voxel` | `0.2` / `0.15` | 配准用的目标和当前帧体素，米 |
+| `--min-range` / `--max-range` | `0.5` / `30` | 只用这个距离范围内的点，米 |
+| `--fitness-threshold` | `0.15` | 超过这个值就认为跟踪不可靠 |
+| `--carve` | 关 | 把穿过的空间里的点擦掉，进阶用 |
+| `--no-driver` | 关 | 没点云时不自动拉起驱动 |
+| `--skip-check` | 关 | 启动前不检查点云 |
+| `--no-gui` | 关 | 只跑建图程序，不开窗口 |
+| `--start-enabled` | 关 | 启动就开始建图（默认暂停） |
+| `--pose-log PATH` | 空 | 把每帧位姿写成 CSV，手眼标定用 |
+| `--driver-root DIR` | `/home/mindu/radar/radar_docker` | 雷达驱动工程目录 |
+
+不开窗口采图：
 
 ```bash
-./scripts/lidar-capture.sh --no-gui --start-enabled \
-  --out-dir .logs/lidar_capture --pose-log .logs/lidar_capture/pose.csv
-
-# 采完后触发保存（std_srvs/Trigger；返回保存路径）
-docker compose -f docker/compose.yaml exec -T et3 bash -lc '
-  source /opt/ros/noetic/setup.bash
-  rosservice call /lidar_capture/save
-'
+./scripts/lidar-capture.sh --no-gui --start-enabled
 ```
 
-注意：`--out-dir` 和 `--pose-log` 必须位于仓库内（容器挂载为 `/work/et3_ws`），
-否则脚本会回退到 `.logs/lidar_capture` 或直接拒绝。无 GUI 保存只写 `.pcd`；
-`.yaml` 元数据和 `.png` 截图由 GUI 保存时生成。
+采够以后，在容器里调用保存服务，它会返回保存的文件路径：
 
-### 2.2 产物
+```bash
+rosservice call /lidar_capture/save
+```
 
-默认输出到 `.logs/lidar_capture/`：
+不开窗口时只会写出 `.pcd`，没有 `.yaml` 说明和 `.png` 截图。
+
+`--out-dir` 和 `--pose-log` 必须在仓库里，因为容器只挂载了仓库。`--out-dir` 在仓库外时脚本会改用 `.logs/lidar_capture`，`--pose-log` 在仓库外时直接报错。
+
+### 2.2 保存下来的文件
+
+默认在 `.logs/lidar_capture/`，每次保存三个文件，文件名里是保存时间：
 
 ```text
-lidar_map_YYYYmmdd_HHMMSS.pcd    # 地图点云（x y z）
-lidar_map_YYYYmmdd_HHMMSS.yaml   # 元数据：点数、fitness、参数、范围、采集时间
-lidar_map_YYYYmmdd_HHMMSS.png    # 窗口截图，便于快速目检
+lidar_map_YYYYmmdd_HHMMSS.pcd    # 地图点云，只有 x y z
+lidar_map_YYYYmmdd_HHMMSS.yaml   # 说明：点数、fitness、参数、范围
+lidar_map_YYYYmmdd_HHMMSS.png    # 保存时窗口的截图，用来目检
 ```
 
-导入前先看 `.yaml`：
+换图前先看 `.yaml`：
 
-| 字段                           | 含义                                                     |
-| ------------------------------ | -------------------------------------------------------- |
-| `stable_points`                | 稳定地图点数                                             |
-| `gicp_fitness`                 | 建图时跟踪 fitness，越小越好（正常 < 0.15）              |
-| `frames`                       | 参与建图的帧数                                           |
-| `bounds_m`                     | 地图包围盒，确认没有异常离群点                           |
-| `fallback_display_cloud: true` | 保存服务不可用，存的是降采样显示云，精度较低，建议重保存 |
-| `frame_id`                     | 地图坐标系名（通常 `map`）                               |
-| `note`                         | 地图原点 = 按下 Start 时雷达的位姿                       |
+| 字段 | 看什么 |
+| --- | --- |
+| `stable_points` | 稳定点数，也就是 PCD 里的点数 |
+| `gicp_fitness` | 建图时最后一次配准的误差，越小越好，超过 0.15 说明跟踪不可靠 |
+| `frames` | 参与建图的帧数 |
+| `bounds_m` | 地图的包围盒，范围明显比场地大说明混进了离群点 |
+| `fallback_display_cloud` | 为 `true` 说明保存服务没响应，存下来的是降采样的显示用点云，精度差，建议重新保存 |
+| `frame_id` | 一般是 `map` |
 
-> 地图原点由采图开始时的雷达位姿决定。换图后 `map` 坐标系整体改变，
-> 相机参考点和融合的 `field_to_map_*` 都要按新图重新对应。
+`.logs/` 不进 git。要保留的地图，换进定位时会复制到 `src/lidar/localization/config/`，那里才是进 git 的。
 
-### 2.3 导入定位链路（重点）
+### 2.3 把新地图换进定位
 
-以最新的 `lidar_map_20261204_184829.pcd` 为例：
+下面的 `<新图>` 换成 `.logs/lidar_capture/` 里你要用的文件名。现在 `config/RM2026.pcd` 就是 `lidar_map_20261204_193955.pcd` 的拷贝（160,599 点）。
 
 ```bash
-# 1. 先停处理链路（雷达驱动保留）
+# 1. 停处理链路，雷达驱动保留
 ./start.sh stop
 
-# 2. 备份当前 PCD
-stamp=$(date +%Y%m%d_%H%M%S)
+# 2. 备份当前地图
 cp src/lidar/localization/config/RM2026.pcd \
-   src/lidar/localization/config/backup/RM2026.pcd.$stamp
+   src/lidar/localization/config/backup/RM2026.pcd.$(date +%Y%m%d_%H%M%S)
 
-# 3. 用新地图替换（也可以保留原文件名以外的新名字，见下）
-cp .logs/lidar_capture/lidar_map_20261204_184829.pcd \
-   src/lidar/localization/config/RM2026.pcd
+# 3. 用新图覆盖同名文件
+cp .logs/lidar_capture/<新图>.pcd src/lidar/localization/config/RM2026.pcd
 
-# 4. 编辑 et3.yaml 的 localization 段：
-#    mode: gicp
-#    gicp_map_pcd: config/RM2026.pcd
-#    background_source: map_pcd        # 用新地图做背景
-#    background_pcd: config/RM2026.pcd # 必须与 gicp_map_pcd 一致
-#    gicp_initial_translation: [0.0, 0.0, 0.0]
-#    gicp_initial_rpy_deg: [0.0, 0.0, 0.0]
-
-# 5. 重启并检查
+# 4. 重启
 ./start.sh restart --no-build
-rostopic echo -n1 /radar/localization/gicp_fitness
-rostopic echo -n1 /radar/localization/gicp_aligned
 ```
 
-关键点：
+覆盖同名文件的好处是 et3.yaml 里的路径不用改。et3.yaml 里和地图有关的是这几项：
 
-- **`background_pcd` 必须一起换**。当前默认 `background_source: map_pcd`，
-  如果只换 `gicp_map_pcd` 而不换 `background_pcd`，前景差分仍拿旧地图做背景，
-  会导致大量静态点被判成前景。
+```yaml
+localization:
+  mode: gicp
+  gicp_map_pcd: config/RM2026.pcd      # 配准用的地图
+  background_source: map_pcd
+  background_pcd: config/RM2026.pcd    # 前景检测当作“背景”的地图
+  gicp_initial_translation: [0.0, 0.0, 0.0]
+  gicp_initial_rpy_deg: [0.0, 0.0, 0.0]
+```
 
-- **先清零 GICP 初值**。旧地图的 `gicp_initial_*` 对新图没有意义；配准成功后
-  `start.sh` 会自动把新的初值写回 `et3.yaml`（备份在 `.logs/station/et3.yaml.*`）。
+要注意几点：
 
-- 如果 GICP 不收敛：
+- **`gicp_map_pcd` 和 `background_pcd` 要指向同一张图。** 代码不会检查这一点，它们各读各的。只换了其中一个，前景检测拿旧地图当背景，墙和柱子会被当成前景。
+- **初值要和新图对得上。** `gicp_initial_*` 是雷达在 map 里的大致位置。新图的原点是你点 Start mapping 时雷达的位置，所以如果当时就放在工作站位，初值填 0 就行；不是的话，填一个大致的位置和朝向。配准成功后，`start.sh` 会自动把精确值写回 et3.yaml（改动超过 0.02 米或 0.5 度才写，旧文件备份在 `.logs/station/`）。
+- **检查是否配准成功。** `restart` 末尾显示“启动成功”，说明背景、前景和轨迹都出来了，配准是通的。想单独确认，在容器里跑：
 
-  - 把已知的大致位姿填进 `gicp_initial_translation` / `gicp_initial_rpy_deg`；
-  - 检查新图是否和现场一致、是否采到了离群点；
-  - 适当放宽 `gicp_fitness_threshold`（当前 0.45）或调整 `gicp_voxel_size`。
-
-- 也可以用绝对路径，或保留新文件名：
-
-  ```yaml
-  localization:
-    gicp_map_pcd: /work/et3_ws/.logs/lidar_capture/lidar_map_20261204_184829.pcd
-    background_pcd: /work/et3_ws/.logs/lidar_capture/lidar_map_20261204_184829.pcd
+  ```bash
+  rostopic echo -n1 /radar/gicp_aligned
   ```
 
-  相对路径按 `et3_localization` 包目录解析（`src/lidar/localization/`）。
+  输出 `data: True` 就是锁定了。话题是 `/radar/gicp_aligned`，不带 `localization`。`/radar/gicp_fitness` 只在锁定之前持续发布，锁定后不再更新，所以这时 echo 它会一直等不到消息。
+- **配准不上时：**
+  - 在 `gicp_initial_*` 里填更准的位置和朝向。
+  - 确认新图和现场一致，没有混进离群点。
+  - 把 `gicp_fitness_threshold` 放宽一点（现在 0.45），或调 `gicp_voxel_size`（现在 0.1）。
+- 路径也可以写绝对路径，写容器里的路径：`/work/et3_ws/.logs/lidar_capture/<新图>.pcd`。相对路径是相对 `src/lidar/localization/` 的。
+- 只想用现场采的背景，把 `background_source` 改成 `live`，这时不需要 `background_pcd`。
+- 点数很多时，启动会按 `background_voxel_size`（0.03）和 `gicp_voxel_size`（0.1）降采样，启动会慢一点。
 
-- 只想用实时采集背景时，改为 `background_source: live`，这样不需要 `background_pcd`。
+### 2.4 换图以后，哪些东西要跟着改
 
-- 新图点数较多时，启动会多做一次体素降采样：
-  `background_voxel_size`（背景，默认 0.03）和 `gicp_voxel_size`（配准，默认 0.1）。
+地图原点变了，所有“在 map 坐标里量出来的东西”都要重新对应：
 
-### 2.4 换图后的连锁处理
+| 要处理的东西 | 为什么 | 怎么做 |
+| --- | --- | --- |
+| 相机外参 | 相机在 map 里的位置变了 | 做过手眼标定：`start.sh` 会按当前站位自动重算。只做过参考点标定：要重做，见第 3.1 节 |
+| 参考点坐标 | `config/laboratory.yaml` 的 `world_points_meters` 是在旧 map 里量的 | 在新 map 里重新量，再重新标定 |
+| `projection_height_m` | map 的 z=0 是点 Start 时雷达的高度，不是地面 | 把 `camera_pipeline.yaml` 里的 `projection_height_m` 改成地面在 map 里的 z 值。按点云密度粗估，当前这张图的地面大约在 z=-0.9，使用前请自己量一下 |
+| `field_to_map_*` | 官方赛场坐标到 map 的换算变了 | 按新图重填。`fusion` 和 `referee_link` 两段要填一样的值，现在都是 0 |
+| 监控界面的小地图 | 界面启动时才读一次 PCD | 重启监控界面 |
 
-| 需要检查                 | 原因                            | 处理                                                                        |
-| ------------------------ | ------------------------------- | --------------------------------------------------------------------------- |
-| 相机外参/profile         | `map` 原点随新图改变            | `start.sh` 会用当前站位自动重算；也可跑 `camera-lidar-calibration.sh apply` |
-| `laboratory.yaml` 参考点 | 参考点是旧 `map` 坐标           | 重新采集参考图并标定 `extrinsics`                                           |
-| `fusion.field_to_map_*`  | 官方赛场坐标到 `map` 的映射变了 | 按新图重新填写                                                              |
-| 裁判小地图               | 依赖融合坐标                    | 换图后先确认融合目标位置正确                                                |
+只跑雷达定位和跟踪，不看相机和融合位置的话，这几项可以先不管。
 
-### 2.5 回滚地图
+### 2.5 回到旧地图
 
 ```bash
 ./start.sh stop
-cp src/lidar/localization/config/backup/RM2026.pcd.<stamp> \
+cp src/lidar/localization/config/backup/RM2026.pcd.<备份时间> \
    src/lidar/localization/config/RM2026.pcd
-# 再把 et3.yaml 的 gicp_map_pcd/background_pcd 和 gicp_initial_* 改回旧值
 ./start.sh restart --no-build
 ```
+
+`gicp_initial_*` 也要改回旧图对应的值。旧值在 git 历史里能找到，也可以看 `.logs/station/et3.yaml.*` 里的备份。
 
 ---
 
 ## 3. 相机标定
 
-配置文件：`src/camera/calibration/config/laboratory.yaml`。
+有两种标定方法，做一种就够。
 
-### 3.1 内参 + 参考点外参
+- **参考点法**：在现场用卷尺量几个点在 map 里的坐标，再在照片上点出来，解出外参。
+- **手眼标定**：相机和雷达固定在一起，对着固定的棋盘板移动，解出相机相对雷达的位置。之后 `start.sh` 每次启动都能按当前雷达站位自动算出相机外参，换地图或挪站位不用重标。
+
+内参（棋盘标定）两种方法都需要，只做一次。
+
+### 3.1 内参和参考点外参
 
 ```bash
-./scripts/camera_calibration.py status          # 先看缺什么、下一步命令
+./scripts/camera_calibration.py status          # 先看缺什么，会给出下一步命令
 
-./scripts/camera_calibration.py capture         # 采集棋盘图（自动拍 90 张）
-./scripts/camera_calibration.py intrinsics      # 解内参
+./scripts/camera_calibration.py capture         # 举着棋盘对相机，检测到完整棋盘自动拍，共 90 张
+./scripts/camera_calibration.py intrinsics      # 求内参
 
-./scripts/camera_calibration.py reference       # 保存外参参考图（空格/回车保存，Q 取消）
-# 编辑 laboratory.yaml 的 extrinsics.world_points_meters，
-# 按点击顺序填写至少 4 个 map 坐标 [x, y, z]，单位米
-./scripts/camera_calibration.py extrinsics      # 点参考点并解外参，自动同步 profile
-./scripts/extrinsic_calibration.sh              # 等价快捷入口
-
-./scripts/camera_calibration.py import          # 已有内参/外参时重新合并 profile
+./scripts/camera_calibration.py reference       # 拍一张外参参考图：空格或回车保存，Q 取消
+# 然后编辑 src/camera/calibration/config/laboratory.yaml 的 extrinsics.world_points_meters，
+# 按之后要点击的顺序，填至少 4 个点的 map 坐标 [x, y, z]，单位米
+./scripts/camera_calibration.py extrinsics      # 在参考图上依次点这些点，求外参
+./scripts/extrinsic_calibration.sh              # 和上一行等价
 ```
 
-产物：
+点击时：左键加点，右键或 Backspace 撤销，点完按 Enter 确认，Q 取消。
 
-- `data/intrinsics.yaml`：内参；
-- `data/extrinsics.yaml`：map → camera；
-- `data/laboratory.yaml`：合并 profile，相机流程实际读取它；
-- `data/backup/`：覆盖前的备份。
+`./scripts/camera_calibration.py import` 用来把已有的内参和外参重新合并成 `data/laboratory.yaml`。
 
-改完 profile 后重启相机流程：
+结果文件在 `src/camera/calibration/data/`：
+
+- `intrinsics.yaml`：内参。
+- `extrinsics.yaml`：map 到相机的外参。
+- `laboratory.yaml`：内参和外参合并后的结果，相机运行时读它。
+
+参考点法会直接覆盖 `extrinsics.yaml` 和 `laboratory.yaml`，**不会备份**。覆盖之前可以先手动复制一份，或者用 git 恢复。
+
+改完要重启相机检测：
 
 ```bash
 ./scripts/camera-pipeline.sh restart
 ```
 
-### 3.2 相机-雷达手眼标定
+### 3.2 相机和雷达的手眼标定
 
-适用于相机和雷达刚性连接、标定板固定、整体移动的场景。
+适合相机和雷达刚性固定在一起的情况。棋盘板固定不动，你拿着相机和雷达整体慢慢移动。
 
 ```bash
-./scripts/camera-lidar-calibration.sh capture   # mapper + 相机采板，自动求解
-./scripts/camera-lidar-calibration.sh solve     # 手动重解
-./scripts/camera-lidar-calibration.sh apply \
-  --lidar-map-pose X Y Z ROLL PITCH YAW \
-  --yes                     # 海康直连：按原图方向写回 profile
-./scripts/camera-lidar-calibration.sh status
+./scripts/camera-lidar-calibration.sh capture    # 启动建图和相机采集，结束后自动求解
+./scripts/camera-lidar-calibration.sh solve      # 手动重新求解
+./scripts/camera-lidar-calibration.sh status     # 看当前结果和最近的数据
 ```
 
-- `capture`：雷达 mapper 以无窗口模式启动并输出位姿 CSV 到
-  `.logs/camera_lidar_calib/`；保持标定板固定，缓慢移动相机+雷达刚体；
-  `--no-solve` 可只采集。
-- `apply`：把 `T_lidar_cam` 换算成当前站位的固定 camera profile；
-  仅在 ROS2 输入旋转时加 `--camera-rotate-180`，对应 `camera_pipeline.yaml` 的 `camera.rotate_180: 1`。
-- 结果为 `src/camera/calibration/data/lidar_extrinsics.yaml`。
-- 换地图或移动站位后，`start.sh` 会自动用这份手眼结果重算 profile。
+采集前先 `./scripts/lidar-capture.sh stop`，否则会拒绝启动。开始后先保持不动约一秒，再慢慢移动，并且要有明显的转动。
+
+求完会打印几个质量指标，也会存进 `lidar_extrinsics.yaml`：
+
+- 一致性误差：平移超过 0.05 米或旋转超过 2 度会提示质量差，要放慢速度、多换几个角度重采。
+- 转动范围：小于 15 度会提示转得不够，旋转部分不可靠。
+- `--no-solve` 只采集不求解。
+
+求出的结果存在 `src/camera/calibration/data/lidar_extrinsics.yaml`，原始数据存在 `.logs/camera_lidar_calib/`。
+
+求解只得到相机相对雷达的位置，还要用 `apply` 结合雷达站位算出 map 到相机的外参：
+
+```bash
+./scripts/camera-lidar-calibration.sh apply --yes \
+  --lidar-map-pose X Y Z ROLL PITCH YAW
+```
+
+`--lidar-map-pose` 是雷达在 map 里的位置（米）和姿态（度）。不写就当作雷达在原点。`apply` 会先把旧的 `extrinsics.yaml` 和 `laboratory.yaml` 备份到 `data/backup/`。
+
+**`--camera-rotate-180` 和 `rotate_180` 的关系。** 这个选项只用于相机图像来自 ROS2 话题、并且 `camera_pipeline.yaml` 里设了 `camera.rotate_180: 1` 的情况。现在用的是海康相机直连（`camera.source: aravis`），`rotate_180` 是 0 且不生效，`apply` 不要加这个选项。`start.sh` 自动同步时会按 `camera_pipeline.yaml` 自己判断，不用手动管。
 
 ---
 
-## 4. 相机检测与监控
+## 4. 相机检测和监控界面
 
-### 4.1 相机检测进程（宿主机）
+### 4.1 相机检测进程
+
+相机检测跑在宿主机上（容器里没有 GPU 和 TensorRT），把结果写到文件，容器里的相机桥再读文件发布成 ROS 话题。
 
 ```bash
-./scripts/camera-pipeline.sh build      # 编译
-./scripts/camera-pipeline.sh start      # 启动并等待新 state.json
+./scripts/camera-pipeline.sh start      # 启动，等到出现新的 state.json 才算成功
 ./scripts/camera-pipeline.sh stop
 ./scripts/camera-pipeline.sh restart
-./scripts/camera-pipeline.sh status     # PID、state.json 年龄
-./scripts/camera-pipeline.sh test       # ByteTrack 回归
+./scripts/camera-pipeline.sh status     # 进程号，以及 state.json 多久没更新
+./scripts/camera-pipeline.sh build      # 手动编译。start 发现源码比程序新时会自己编译
+./scripts/camera-pipeline.sh test       # 跟踪算法回归测试
 ```
 
-- 配置文件：`src/camera/pipeline/config/camera_pipeline.yaml`；
-- 图像源 `camera.source: aravis | ros2`；
-- 产物：`.logs/camera/state.json`、`.logs/camera/frame-*.jpg`、`.logs/camera/pipeline.log`；
-- 容器内 `camera_bridge.py` 轮询 `state.json`，发布 `/radar/camera/observations`。
+- 配置文件：`src/camera/pipeline/config/camera_pipeline.yaml`。
+- 图像来源：`camera.source` 是 `aravis`（海康相机直连，现在用的）或 `ros2`（订阅 ROS2 图像话题）。
+- 输出：`.logs/camera/state.json`（检测结果）、`.logs/camera/frame-*.jpg`（快照）、`.logs/camera/pipeline.log`（日志）。
+- 容器里的 `camera_bridge.py` 轮询 `state.json`，发布 `/radar/camera/observations`。
 
 ### 4.2 监控界面
 
@@ -360,26 +391,34 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<stamp> \
 ./scripts/camera-dashboard.sh stop
 ```
 
-- 需要桌面 `DISPLAY` 和 `xauth`；日志 `.logs/live/camera_dashboard.log`。
-- 右侧显示由 `et3.yaml` 的 `dashboard.minimap.source` 决定：
-  - `pcd_map`：渲染 `localization.gicp_map_pcd`（红=雷达轨迹，绿=相机检测）；
-  - `camera_frame`：最新 `.logs/camera/frame-*.jpg`；
-  - `field_image`：`field.jpg` + 融合叠加。
-- `dashboard.minimap.pcd_path` 可单独覆盖要显示的 PCD；
-- 改完 `dashboard` 段需要重启 dashboard。
+- 需要桌面环境（`DISPLAY`）和 `xauth`，要在桌面终端里运行。日志在 `.logs/live/camera_dashboard.log`。
+- 要先启动 `./start.sh`（或 `start-camera-radio.sh`），界面才有数据。
+- 右侧小地图显示什么，由 et3.yaml 的 `dashboard.minimap.source` 决定：
+  - `pcd_map`（现在的设置）：画场地点云，红色是雷达轨迹，绿色是相机检测。
+  - `camera_frame`：显示最新的相机快照。
+  - `field_image`：显示仓库根目录的 `field.jpg`，叠加融合结果。
+- `pcd_map` 默认画 `localization.gicp_map_pcd` 指向的地图，想画别的图，填 `dashboard.minimap.pcd_path`。
+- 改了 `dashboard` 这一段，或者换了地图，都要重启监控界面。
 
 ---
 
-## 5. 站位同步（自动/手动）
+## 5. 雷达站位自动同步
 
-`start.sh` 在链路就绪后自动做两件事：
+雷达每次开机配准成功后，会得出自己在 map 里的位置。`./start.sh` 在链路就绪后自动做两件事：
 
-1. 容器内 `station_pose.py` 读取 `/radar/extrinsics` 的 `T_map_lidar`；
-2. 宿主机 `station_config.py` 更新：
-   - `et3.yaml` 的 `gicp_initial_translation` / `gicp_initial_rpy_deg`；
-   - 相机 profile（优先使用 `data/lidar_extrinsics.yaml` 的手眼结果）。
+1. 在容器里运行 `station_pose.py`，读出这个位置，存到 `.logs/live/station_pose.json`。
+2. 在宿主机运行 `station_config.py`：
+   - 把位置写回 et3.yaml 的 `gicp_initial_translation` 和 `gicp_initial_rpy_deg`，下次启动配准更快；
+   - 用 `data/lidar_extrinsics.yaml`（手眼标定结果）和这个位置，重新算相机外参，写进 `data/laboratory.yaml` 和 `data/extrinsics.yaml`。
 
-手动执行：
+变化很小（平移不超过 0.02 米，旋转不超过 0.5 度）就跳过，不会每次启动都改文件。et3.yaml 改动前备份在 `.logs/station/et3.yaml.<时间>`，相机外参的备份在 `src/camera/calibration/data/backup/`。
+
+两个情况要知道：
+
+- **只做了参考点标定、没做手眼标定**时，相机这一步会失败，`start.sh` 会输出 `[sync] 警告：站位同步失败`。GICP 初值那一步在它前面，已经完成，所以不影响定位。这种情况下这条警告每次启动都会出现，可以忽略。
+- **现在的相机外参还是旧约定。** `data/extrinsics.yaml` 的说明里写着 `camera_rotate_180=1`，但相机已经改成海康直连（`rotate_180` 为 0）。按脚本的逻辑，下次 `./start.sh` 同步时会发现差异很大（约 180 度），自动用手眼结果重算并覆盖，旧文件备份在 `data/backup/`。运行后看一下输出里有没有 `camera profile: updated for current station pose`。
+
+手动同步：
 
 ```bash
 docker compose -f docker/compose.yaml exec -T et3 bash -lc '
@@ -389,47 +428,44 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 ' > .logs/live/station_pose.json
 
 python3 scripts/station_config.py --pose-file .logs/live/station_pose.json
-python3 scripts/station_config.py --pose-file .logs/live/station_pose.json --skip-camera
+python3 scripts/station_config.py --pose-file .logs/live/station_pose.json --skip-camera   # 只更新 GICP 初值
 ```
 
-- 阈值：`--threshold-translation 0.02`、`--threshold-rotation-deg 0.5`，
-  小变化会跳过，避免频繁改文件；
-- 修改前备份在 `.logs/station/et3.yaml.<stamp>`；
-- 只移动了相机/雷达安装姿态、但站位没变时，仍需重新做手眼或参考点外参。
+相机或雷达在支架上的安装位置变了，站位同步管不了，要重新做手眼标定或参考点标定。
 
 ---
 
-## 6. 检查、测试与验收
+## 6. 检查和测试
 
-### 6.1 部署/资源检查（宿主机）
-
-```bash
-./scripts/verify-deploy.sh     # Compose 挂载目录、串口组合
-./scripts/verify-models.sh     # 模型文件存在且 SHA256 匹配
-```
-
-### 6.2 实机数据流检查（容器内）
+### 6.1 部署和资源检查（宿主机）
 
 ```bash
-docker compose -f docker/compose.yaml exec -T et3 bash -lc '
-  source /opt/ros/noetic/setup.bash
-  source /work/et3_ws/devel/setup.bash
-  python3 /work/et3_ws/scripts/live_check.py raw --timeout 10
-  python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 15
-  python3 /work/et3_ws/scripts/live_check.py camera --timeout 10
-'
+./scripts/verify-deploy.sh     # 检查容器挂载和串口配置（不启动容器）
+./scripts/verify-models.sh     # 检查相机模型文件齐全，SHA256 对得上
 ```
 
-- `raw`：真实点云 + `ws_scan` 坐标系；
-- `pipeline`：背景就绪、高频/低频前景、轨迹；
-- `camera`：`/radar/camera/image_raw` 图像（需要海康相机节点在运行，例如 `./scripts/container.sh camera`）。
+### 6.2 实机数据流检查（容器里跑）
+
+```bash
+python3 /work/et3_ws/scripts/live_check.py raw --timeout 10
+python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 15
+python3 /work/et3_ws/scripts/live_check.py camera --timeout 10
+```
+
+- `raw`：有没有真实点云，坐标系是不是 `ws_scan`。
+- `pipeline`：背景是否就绪，高频和低频前景、轨迹有没有输出。
+- `camera`：有没有 `/radar/camera/image_raw` 图像。这个话题来自容器里的海康相机节点，`./start.sh` 不会启动它（它用的是宿主机上的相机检测进程）。`./scripts/container.sh camera` 会启动这个相机容器并直接跑这项检查。
+
+`./start.sh status` 会把这几项一起跑一遍。
 
 ### 6.3 回归测试
 
 ```bash
-./scripts/container.sh test            # 合成点云/融合/串口全链路（独立 master 11339）
-./scripts/container.sh test-serial     # 伪串口回归
+./scripts/container.sh test            # 合成点云、融合、串口的全链路测试
+./scripts/container.sh test-serial     # 虚拟串口测试
 ```
+
+`test` 用独立的 ROS Master（端口 11339），不连实机，也不改正式配置。
 
 真实串口联调：
 
@@ -439,96 +475,107 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 ./scripts/container.sh test-serial-live --timeout 60
 ```
 
-其他测试/演示脚本：
+设备正被别的程序占用时会拒绝运行，先把占用它的节点停掉。
 
-| 文件                                          | 说明                                            |
-| --------------------------------------------- | ----------------------------------------------- |
-| `tests/camera_calibration.py`                 | 生成棋盘图，离线验证内外参和 YAML 导入          |
-| `tests/camera_lidar_calibration.py`           | 离线验证手眼求解和 profile 转换，无需相机/ROS   |
-| `tests/hikrobot_live.py`                      | 实机海康图像验收                                |
-| `tests/visual_demo.py --duration 30`          | 向 `/qa/raw` 发布合成场景，供 RViz 观察双频链路 |
-| `tests/serial_io.py` / `tests/serial_live.py` | 串口回归/实机联调                               |
+`tests/` 下其他文件：
 
----
-
-## 7. 日志与产物位置
-
-| 路径                                    | 内容                             |
-| --------------------------------------- | -------------------------------- |
-| `.logs/live/launch.log`                 | 雷达链路 roslaunch 日志          |
-| `.logs/live/build.log`                  | 容器增量编译日志                 |
-| `.logs/live/camera_radio*.log`          | 相机+无线电模式日志              |
-| `.logs/live/camera_dashboard.log`       | 监控界面日志                     |
-| `.logs/live/station_pose.json`          | 最近一次站位同步输入             |
-| `.logs/camera/state.json`               | 相机检测快照（序号/检测框/位置） |
-| `.logs/camera/frame-*.jpg`              | 相机快照                         |
-| `.logs/camera/pipeline.log`             | 宿主机相机进程日志               |
-| `.logs/lidar_capture/*.pcd/.yaml/.png`  | 采图地图及时元数据               |
-| `.logs/camera_lidar_calib/*.csv`        | 手眼标定的板位姿/雷达位姿        |
-| `.logs/station/et3.yaml.*`              | 自动同步前的配置备份             |
-| `.logs/tests/*.log`                     | 回归测试日志                     |
-| `src/lidar/localization/config/backup/` | 历史 PCD 和旧配置                |
-
-清理建议：只删不需要的 `.logs/lidar_capture` 旧图和 `.logs/tests`；保留
-`config/backup/` 与 `.logs/station/`，换图/回滚时要用。
+| 文件 | 作用 |
+| --- | --- |
+| `camera_calibration.py` | 生成合成棋盘图，离线验证内外参求解和 YAML 导入 |
+| `camera_lidar_calibration.py` | 离线验证手眼求解和外参换算，不需要相机和 ROS |
+| `hikrobot_live.py` | 海康相机实机图像验收 |
+| `visual_demo.py` | 向测试 Master 的 `/qa/raw` 发合成点云，在 RViz 里看双频链路；`--duration` 设时长，默认 30 秒 |
+| `serial_io.py`、`serial_live.py` | 串口回归和实机联调 |
 
 ---
 
-## 8. 常见后续处理清单
+## 7. 日志和产物在哪
 
-### 8.1 换了一张新 PCD
+| 路径 | 内容 |
+| --- | --- |
+| `.logs/live/launch.log` | roslaunch 启动日志 |
+| `.logs/live/build.log` | 容器编译日志 |
+| `.logs/live/camera_radio.log`、`camera_radio_build.log` | 相机加无线电模式的启动和编译日志 |
+| `.logs/live/camera_dashboard.log` | 监控界面日志 |
+| `.logs/live/lidar_capture.log`、`lidar_capture_mapper.log` | 采图窗口和建图程序的日志 |
+| `.logs/live/station_pose.json` | 最近一次读到的雷达站位 |
+| `.logs/ros/log/` | ROS 节点日志，每次启动一个目录，有的目录里有 `rosout.log` |
+| `.logs/camera/state.json` | 相机检测结果快照 |
+| `.logs/camera/frame-*.jpg` | 相机快照 |
+| `.logs/camera/pipeline.log` | 宿主机相机进程日志 |
+| `.logs/lidar_capture/` | 采图输出的 `.pcd`、`.yaml`、`.png` |
+| `.logs/camera_lidar_calib/` | 手眼标定的棋盘位姿和雷达位姿 CSV |
+| `.logs/station/` | 站位同步前的 et3.yaml 备份 |
+| `src/camera/calibration/data/backup/` | 手眼标定和站位同步前的相机外参备份 |
+| `src/lidar/localization/config/backup/` | 旧地图和旧配置 |
 
-- [ ] 备份旧 `RM2026.pcd`；
-- [ ] 复制新 PCD 到 `src/lidar/localization/config/`；
-- [ ] `et3.yaml` 同时更新 `gicp_map_pcd` 和 `background_pcd`；
-- [ ] 清零 `gicp_initial_translation` / `gicp_initial_rpy_deg`；
-- [ ] `./start.sh restart --no-build`；
-- [ ] 检查 `gicp_fitness`、`gicp_aligned`；
-- [ ] 确认相机 profile 和 `fusion.field_to_map_*` 已按新 `map` 重新对应。
+`.logs/` 不进 git，可以清理旧的采图文件。`config/backup/`、`data/backup/` 和 `.logs/station/` 回滚时要用，别删。
 
-### 8.2 背景全是前景 / 墙壁被当成机器人
+---
 
-优先检查 `localization.background_pcd` 是否还是旧地图；`map_pcd` 模式下它必须与
-`gicp_map_pcd` 一致。也可以临时改 `background_source: live` 对比。
+## 8. 出问题时先查什么
 
-### 8.3 相机位置明显不对
+### 8.1 换新地图后的检查清单
 
-- 确认 `camera_pipeline.yaml` 的 `calibration.profile` 指向当前 `laboratory.yaml`；
-- 站位同步是否执行成功（看 `start.sh` 输出里的 `[sync]` 行，失败时会提示“沿用现有配置”）；
-- 换图后参考点失效，需要重做 `camera_calibration.py reference/extrinsics`；
-- 海康直连不用旋转标志；仅在 ROS2 旋转输入时保持 `camera.rotate_180: 1` 与 `camera-lidar-calibration.sh apply --camera-rotate-180` 一致。
+- [ ] 备份旧的 `RM2026.pcd`。
+- [ ] 新图复制到 `src/lidar/localization/config/RM2026.pcd`（或者同时改 `gicp_map_pcd` 和 `background_pcd` 指向新文件）。
+- [ ] 把 `gicp_initial_translation` 和 `gicp_initial_rpy_deg` 改成新图下雷达的大致位置，原点就是工作站位时填 0。
+- [ ] `./start.sh restart --no-build`。
+- [ ] 确认 `/radar/gicp_aligned` 是 `True`。
+- [ ] 按第 2.4 节处理相机外参、`projection_height_m`、`field_to_map_*`。
+
+### 8.2 墙壁和柱子被当成机器人
+
+先看 `background_pcd` 是不是还指着旧地图，它要和 `gicp_map_pcd` 一致。想对比的话，临时把 `background_source` 改成 `live`，清场后重启。
+
+### 8.3 相机算出的位置明显不对
+
+- `camera_pipeline.yaml` 的 `calibration.profile` 要指向 `src/camera/calibration/data/laboratory.yaml`（现在就是）。
+- 看 `./start.sh` 输出里的 `[sync]` 行，同步失败会提示“沿用现有配置”，原因见第 5 节。
+- 换了地图而相机外参没更新，位置会整体偏。参考点法要重新标定；手眼标定则靠 `start.sh` 同步。
+- 竖直方向偏，检查 `projection_height_m`。
+- 海康直连不要加 `--camera-rotate-180`，只有 ROS2 图像输入且 `rotate_180: 1` 时才加，见第 3.2 节。
 
 ### 8.4 相机检测没起来
 
-- `./scripts/camera-pipeline.sh status` 看 PID 和 `state.json` 年龄；
-- `tail -40 .logs/camera/pipeline.log`；
-- 模型缺失先跑 `./scripts/verify-models.sh`；
-- 容器桥没观测：检查 `/radar/camera/observations` 和 `.logs/live/launch.log`。
+- `./scripts/camera-pipeline.sh status` 看进程在不在，`state.json` 有没有在更新。
+- `tail -40 .logs/camera/pipeline.log`。
+- 提示缺模型就先跑 `./scripts/verify-models.sh`。
+- 进程正常但融合没数据：在容器里看 `rostopic echo -n1 /radar/camera/observations`。没有就查相机桥的日志，在 `.logs/ros/log/` 最新目录里，文件名带 `camera_bridge`。
 
-### 8.5 GICP 不收敛
+### 8.5 配准不上（`gicp_aligned` 一直不是 True）
 
-- 新图与原图差异大时，必须给 `gicp_initial_*` 一个大致值；
-- 检查 `gicp_fitness` 是否在阈值 0.45 以下；
-- 地图离群点多时重新采图（增大 `--min-hits` / `--min-span`）；
-- 确认采图 map 与当前 `map_frame` 定义一致。
+在宿主机看 GICP 的日志。定位节点是 `output="screen"`，输出一般在 `.logs/live/launch.log`；更早的运行在 `.logs/ros/log/` 各目录的 `rosout.log` 里：
 
-### 8.6 串口/裁判异常
+```bash
+grep -h GICP .logs/live/launch.log | tail
+grep -rh GICP .logs/ros/log/*/rosout.log | tail
+```
 
-- 设备用 `/dev/serial/by-id/...`，比 `/dev/ttyUSB*` 稳定；
-- 无线电和裁判必须是两个不同设备；
-- 看 `/radar/radio/status`、`/radar/referee_link/status`；
-- 联调用 `container.sh test-serial-live --timeout 60`，失败时按输出的帧数统计排查。
+两条都没有输出，说明定位节点没有跑起来，先看 `.logs/live/launch.log` 开头有没有报错（比如 PCD 路径写错、读不了）。
+
+- `accumulating`：还在攒帧，正常。
+- `fitness 0.xxx`、`not converged or fitness above`：配准误差太大。按第 2.3 节的“配准不上时”处理：先给更准的初值，再检查新图，最后才放宽阈值。
+- `too few source points`：雷达点云太稀，检查驱动和点云。
+- 地图里离群点多：重新采图，调大 `--min-hits` 和 `--min-span`。
+
+### 8.6 串口和裁判
+
+- 设备路径用 `/dev/serial/by-id/...`，比 `/dev/ttyUSB*` 稳，插拔后不会换号。
+- 无线电和裁判必须是两个设备。
+- 在容器里看 `rostopic echo -n1 /radar/radio/status` 和 `/radar/referee_link/status`。
+- 联调用 `./scripts/container.sh test-serial-live --timeout 60`，失败时看它输出的收发帧数统计。
 
 ---
 
-## 9. 修改配置后要重启什么
+## 9. 改了配置，要重启什么
 
-| 改动                                          | 操作                                                                        |
-| --------------------------------------------- | --------------------------------------------------------------------------- |
-| `et3.yaml` 雷达/定位/前景/聚类/跟踪/融合/串口 | `./start.sh restart --no-build`                                             |
-| `et3.yaml` 的 `dashboard` 段                  | `./scripts/camera-dashboard.sh stop && ./scripts/camera-dashboard.sh start` |
-| `et3.yaml` 的 `fusion.input_mode`             | 重新运行 `./start.sh`（自动选择链路）                                       |
-| `camera_pipeline.yaml`                        | `./scripts/camera-pipeline.sh restart`                                      |
-| `laboratory.yaml` / 相机 profile              | `./scripts/camera-pipeline.sh restart`                                      |
-| C++ 节点代码                                  | `./scripts/container.sh build`，再 `./start.sh restart --no-build`          |
-| 相机桥/串口 Python 节点                       | 重新 `./start.sh restart --no-build`（或对应 launch）                       |
+| 改了什么 | 怎么生效 |
+| --- | --- |
+| et3.yaml 的雷达、定位、前景、聚类、跟踪、融合、串口各段 | `./start.sh restart --no-build` |
+| et3.yaml 的 `dashboard` 段 | `./scripts/camera-dashboard.sh stop`，再 `start` |
+| et3.yaml 的 `fusion.input_mode` | 重新 `./start.sh`，它会选对应的链路 |
+| `camera_pipeline.yaml` | `./scripts/camera-pipeline.sh restart` |
+| 相机标定结果（`data/laboratory.yaml`） | `./scripts/camera-pipeline.sh restart` |
+| C++ 节点代码 | `./start.sh restart`（默认会先编译） |
+| 相机桥、串口等 Python 节点 | `./start.sh restart --no-build` |

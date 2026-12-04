@@ -5,33 +5,33 @@ lidar_rvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ -1.1358183035389602e+00, 1.2430158513618046e+00,
-       -1.2507882909169052e+00 ]
+   data: [ -2.0341243070530299e-01, 1.9946776447695729e+00,
+       -2.0184233589071039e+00 ]
 lidar_tvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ -1.5522058641170616e-01, -4.5520694831923753e-02,
-       -1.4265801329538758e-01 ]
+   data: [ 3.1492141224722170e-01, -3.4352606806607330e-02,
+       -8.2294524265171720e-01 ]
 lidar_matrix: !!opencv-matrix
    rows: 4
    cols: 4
    dt: d
-   data: [ -6.2081882774217778e-02, 3.3265827960239136e-02,
-       9.9751652844495786e-01, -1.5522058641170616e-01,
-       -9.9770450644542163e-01, 2.5016102656953754e-02,
-       -6.2927835068067345e-02, -4.5520694831923753e-02,
-       -2.7047322412877661e-02, -9.9913341416348156e-01,
-       3.1636419713912706e-02, -1.4265801329538758e-01, 0., 0., 0., 1. ]
-samples: 120
-keyframes: 20
+   data: [ -9.4634354840251866e-01, 1.0926652293917272e-01,
+       3.0412943849851626e-01, 3.1492141224722170e-01,
+       -3.0540116861688649e-01, 5.3113495912811004e-03,
+       -9.5220896644224928e-01, -3.4352606806607330e-02,
+       -1.0565990064343245e-01, -9.9399829805201279e-01,
+       2.8343762377346926e-02, -8.2294524265171720e-01, 0., 0., 0., 1. ]
+samples: 8
+keyframes: 8
 method: park
 time_tolerance_seconds: 1.0000000000000001e-01
-board_reprojection_rms_px: 1.3007992506798144e-01
-consistency_translation_rms_m: 3.5279063033605014e-02
-consistency_rotation_rms_deg: 1.1539118937638466e+00
-relative_translation_span_m: 6.1775502423590645e-02
-relative_rotation_span_deg: 1.7316839189040468e+01
-split_translation_difference_m: 2.1585398133787909e-01
-split_rotation_difference_deg: 3.3776177779042506e+01
+board_reprojection_rms_px: 2.5468253802577434e-01
+consistency_translation_rms_m: 2.3515398337579604e-01
+consistency_rotation_rms_deg: 1.4038671800119022e+01
+relative_translation_span_m: 1.1105500910997358e-01
+relative_rotation_span_deg: 4.0838622473463964e+01
+split_translation_difference_m: -1.
+split_rotation_difference_deg: -1.
 note: "X = T_lidar_cam, p_lidar = R * p_cam + t. The LiDAR poses come from the incremental mapper in its map frame; the board is fixed. For the project camera profile, use apply with the operating lidar pose."
