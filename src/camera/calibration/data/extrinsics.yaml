@@ -4,14 +4,14 @@ world_rvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 9.1487108543632023e-01, -1.5646746124766864e+00,
-       1.5773528055745987e+00 ]
+   data: [ 1.3746016893006805e+00, -8.2443008304536103e-01,
+       7.3407019500892923e-01 ]
 world_tvec: !!opencv-matrix
    rows: 3
    cols: 1
    dt: d
-   data: [ 4.7777579655409373e-02, -3.9013220510163000e+00,
-       -7.0077744697850708e+00 ]
+   data: [ 1.1438005144284811e+00, -3.7895282755086770e+00,
+       -6.4565567917754914e+00 ]
 transform_direction: map_to_camera
 source: lidar_hand_eye
 lidar_rvec: !!opencv-matrix

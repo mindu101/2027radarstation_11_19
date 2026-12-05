@@ -74,11 +74,11 @@ localization:
   gicp_angular_grid_deg: 0.1        # 最远点栅格的角度分辨率，度
   gicp_voxel_size: 0.1              # 源/目标点云体素边长，米；0 不降采样
   gicp_max_correspondence_distance: 1.0  # GICP 最大对应距离，米
-  gicp_fitness_threshold: 0.45      # 收敛阈值；越小越严格
+  gicp_fitness_threshold: 0.9      # 收敛阈值；越小越严格
   gicp_crop_min: [-1000.0, -1000.0, -1000.0]  # 雷达系裁剪下限 (x,y,z)，米
   gicp_crop_max: [1000.0, 1000.0, 1000.0]     # 雷达系裁剪上限 (x,y,z)，米
-  gicp_initial_translation: [0.0, 0.0, 0.0]  # 粗初值；start.sh 自动同步
-  gicp_initial_rpy_deg: [0.0, 0.0, 0.0]     # 粗初值；start.sh 自动同步
+  gicp_initial_translation: [-0.08380, 0.23410, -0.00600]  # 粗初值；start.sh 自动同步
+  gicp_initial_rpy_deg: [3.20640, 0.51520, 28.62120]     # 粗初值；start.sh 自动同步
 
   # ---- 背景来源 ----
   # 可选 background_source：live | map_pcd

@@ -560,6 +560,23 @@ grep -rh GICP .logs/ros/log/*/rosout.log | tail
 - `too few source points`：雷达点云太稀，检查驱动和点云。
 - 地图里离群点多：重新采图，调大 `--min-hits` 和 `--min-span`。
 
+#### 手动辅助 GICP 初始配准
+
+```bash
+./scripts/gicp-assist.sh          # 打开辅助配准 Qt 窗口
+./scripts/gicp-assist.sh status   # 查询窗口状态
+./scripts/gicp-assist.sh stop     # 关闭辅助工具，不停止驱动
+```
+
+保持雷达静止，确保驱动正在发布原始点云。工具独立运行，不需要在线 GICP 先成功，也不发布 TF。
+
+1. 等待 `Live buffer` 攒满后自动冻结一组点云，也可点 `Freeze latest scan` 重新抓取。
+2. 灰色是当前配置的 PCD，橙色是雷达点云。左侧用左键拖动点云平移，可切换 XY / XZ / YZ；右侧用左键横向拖动点云旋转，可切换 Yaw / Pitch / Roll（按住 Shift 微调）。两个视图都支持右键拖动画面、滚轮缩放。
+3. 用顶部 X/Y/Z 与 Roll/Pitch/Yaw 输入框调整六自由度初值（米/度）。`Reset to YAML` 恢复配置，`Zero pose` 全部归零。
+4. 点击 `Evaluate current pose` 检查 Fitness 和重叠率；调整到基本重叠后点击 `Run GICP refinement`。如果精配准结果出现错误重叠，用 `Undo refinement` 撤销。指标不能保证全局正确，仍需人工确认墙角等结构是否匹配。
+5. 点击 `Save pose as YAML initial guess...` 并确认，才会写入 `gicp_initial_translation` 和 `gicp_initial_rpy_deg`，旧 YAML 备份在 `.logs/station/`。不会修改地图、阈值、相机外参或当前 TF。然后按正常流程重启以使用新初值。
+
+
 ### 8.6 串口和裁判
 
 - 设备路径用 `/dev/serial/by-id/...`，比 `/dev/ttyUSB*` 稳，插拔后不会换号。
