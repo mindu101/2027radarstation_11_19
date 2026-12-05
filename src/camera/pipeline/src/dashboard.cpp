@@ -73,6 +73,7 @@ void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<Dashboa
                  << ",\"bbox\":[" << target.box.x << ',' << target.box.y << ','
                  << target.box.width << ',' << target.box.height << ']'
                  << ",\"pixel\":[" << target.pixel.x << ',' << target.pixel.y << ']'
+                 << ",\"projection_status\":\"" << target.projection_status << '"'
                  << ",\"position\":";
             if (target.has_field_position && std::isfinite(target.map_position.x)
                 && std::isfinite(target.map_position.y))

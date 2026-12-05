@@ -60,6 +60,10 @@ target_include_directories(et3_bytetrack_regression PRIVATE
 )
 target_link_libraries(et3_bytetrack_regression PRIVATE ${OpenCV_LIBS})
 
+add_executable(et3_ground_projection_regression tests/ground_projection_regression.cpp)
+target_include_directories(et3_ground_projection_regression PRIVATE include ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(et3_ground_projection_regression PRIVATE ${OpenCV_LIBS})
+
 target_include_directories(et3_camera_pipeline PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/bytetrack/include

@@ -399,6 +399,8 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<备份时间> \
   - `camera_frame`：显示最新的相机快照。
   - `field_image`：显示仓库根目录的 `field.jpg`，叠加融合结果。
 - `pcd_map` 默认画 `localization.gicp_map_pcd` 指向的地图，想画别的图，填 `dashboard.minimap.pcd_path`。
+- PCD 下方 `Camera map` 提示绿色点实际显示数量。`no detections` 表示最新快照没有检测轨迹；`behind camera` / `ray parallel to plane` 表示像素无法向前投影到指定地面；`outside PCD` 给出一个落在地图边界外的 XY 示例。左侧检测框仍保留，便于区分检测问题和地图坐标问题。
+- 如果有检测框但坐标不合理，先核对当前地图的相机外参，以及 `camera_pipeline.yaml` 的 `projection_height_m`（不一定是 0）。相机检测启动日志会打印两者的 Z 高度。不要把地图外的坐标强行挪到边缘。
 - 改了 `dashboard` 这一段，或者换了地图，都要重启监控界面。
 
 ---

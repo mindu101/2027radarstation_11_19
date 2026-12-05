@@ -152,7 +152,8 @@ case "${1:-start}" in
   status) status ;;
   test)
     if needs_build; then build; fi
-    exec "$build_dir/et3_bytetrack_regression"
+    "$build_dir/et3_bytetrack_regression"
+    exec "$build_dir/et3_ground_projection_regression"
     ;;
   *) echo "用法：$0 {build|start|stop|restart|status|test}" >&2; exit 2 ;;
 esac

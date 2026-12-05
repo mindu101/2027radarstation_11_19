@@ -9,6 +9,7 @@
 
 不依赖 cv2：图像用 QPixmap 加载，框用 QPainter 绘制。
 """
+from collections import Counter
 import json
 import math
 import os
@@ -472,7 +473,6 @@ class MinimapView(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
             self._draw_pcd_targets(painter)
-            self._draw_pcd_legend(painter, rect)
             painter.end()
             return
 
@@ -515,6 +515,46 @@ class MinimapView(QtWidgets.QWidget):
         return QtCore.QPointF(rect.left() + x_ratio * rect.width(),
                               rect.top() + y_ratio * rect.height())
 
+    def _pcd_camera_position(self, target):
+        """Return (visibility reason, finite XY or None) for the map overlay."""
+        position = target.get("position")
+        if not isinstance(position, list) or len(position) != 2:
+            reason = target.get("projection_status")
+            return (reason if reason in ("uncalibrated", "invalid_ray", "parallel_to_plane", "behind_camera")
+                    else "no_position"), None
+        try:
+            x_m, y_m = map(float, position)
+        except (TypeError, ValueError, OverflowError):
+            return "no_position", None
+        if not (math.isfinite(x_m) and math.isfinite(y_m)):
+            return "no_position", None
+        if self.pcd_bounds is None:
+            return "no_map", None
+        if not self._inside_pcd(x_m, y_m):
+            return "outside", (x_m, y_m)
+        return "visible", (x_m, y_m)
+
+    def camera_map_summary(self):
+        counts = Counter()
+        first_outside = None
+        for target in self.camera_targets:
+            reason, xy = self._pcd_camera_position(target)
+            counts[reason] += 1
+            if reason == "outside" and first_outside is None:
+                first_outside = xy
+        if not counts:
+            return "Camera map: no detections"
+        parts = [f"Camera map: {counts['visible']}/{len(self.camera_targets)} shown"]
+        for key, label in (("no_map", "map unavailable"), ("no_position", "no position"),
+                           ("uncalibrated", "not calibrated"), ("behind_camera", "behind camera"),
+                           ("parallel_to_plane", "ray parallel to plane"), ("invalid_ray", "invalid ray")):
+            if counts[key]:
+                parts.append(f"{counts[key]} {label}")
+        if first_outside is not None:
+            x, y = first_outside
+            parts.append(f"{counts['outside']} outside PCD (e.g. {x:.1f}, {y:.1f} m)")
+        return "  |  ".join(parts)
+
     def _inside_pcd(self, x_m, y_m):
         if self.pcd_bounds is None:
             return False
@@ -536,9 +576,7 @@ class MinimapView(QtWidgets.QWidget):
         painter.drawText(box, QtCore.Qt.AlignCenter, text)
 
     def _draw_pcd_targets(self, painter):
-        # Red: confirmed LiDAR tracks from /radar/tracks.
-        painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
-        painter.setBrush(QtGui.QBrush(QtGui.QColor("#ff4d4d")))
+        lidar_points = []
         for track in self.lidar_tracks:
             position = getattr(track, "position", None)
             if position is None:
@@ -547,58 +585,25 @@ class MinimapView(QtWidgets.QWidget):
                 x_m, y_m = float(position.x), float(position.y)
             except (TypeError, ValueError):
                 continue
-            if not self._inside_pcd(x_m, y_m):
-                continue
-            point = self._to_widget_pcd(x_m, y_m)
-            painter.drawEllipse(point, 7, 7)
-            self._draw_point_label(painter, point,
-                                   "L%s" % getattr(track, "id", "?"))
-        # Green: camera detections from state.json (map metres).
-        painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
-        painter.setBrush(QtGui.QBrush(QtGui.QColor("#39e36f")))
+            if self._inside_pcd(x_m, y_m):
+                lidar_points.append((self._to_widget_pcd(x_m, y_m),
+                                     "L%s" % getattr(track, "id", "?")))
+        camera_points = []
         for target in self.camera_targets:
-            position = target.get("position")
-            if not isinstance(position, list) or len(position) != 2:
-                continue
-            try:
-                x_m, y_m = float(position[0]), float(position[1])
-            except (TypeError, ValueError):
-                continue
-            if not self._inside_pcd(x_m, y_m):
-                continue
-            point = self._to_widget_pcd(x_m, y_m)
-            painter.drawEllipse(point, 6, 6)
-            self._draw_point_label(painter, point,
-                                   "C%s" % target.get("track_id", "?"))
-
-    def _draw_pcd_legend(self, painter, rect):
-        font = QtGui.QFont(painter.font())
-        font.setPointSize(8)
-        painter.setFont(font)
-        entries = [("LiDAR", QtGui.QColor("#ff4d4d")),
-                   ("Camera", QtGui.QColor("#39e36f"))]
-        title = "PCD map" + ((" · " + self.pcd_label) if self.pcd_label else "")
-        panel_width = 170
-        panel_height = 22 + 16 * len(entries)
-        x = rect.left() + 8
-        y = rect.bottom() - panel_height - 8
-        painter.fillRect(QtCore.QRectF(x, y, panel_width, panel_height),
-                         QtGui.QColor(8, 12, 18, 210))
-        painter.setPen(QtGui.QPen(QtGui.QColor("#465062"), 1))
-        painter.setBrush(QtCore.Qt.NoBrush)
-        painter.drawRect(QtCore.QRectF(x, y, panel_width, panel_height))
-        painter.setPen(QtGui.QColor("#e8edf5"))
-        painter.drawText(QtCore.QRectF(x + 8, y + 4, panel_width - 12, 15),
-                         QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, title)
-        row_y = y + 22
-        for name, color in entries:
-            painter.setBrush(QtGui.QBrush(color))
-            painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1))
-            painter.drawEllipse(QtCore.QPointF(x + 12, row_y + 6), 5, 5)
-            painter.setPen(QtGui.QColor("#d8deea"))
-            painter.drawText(QtCore.QRectF(x + 24, row_y, panel_width - 30, 14),
-                             QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, name)
-            row_y += 16
+            reason, position = self._pcd_camera_position(target)
+            if reason == "visible":
+                camera_points.append((self._to_widget_pcd(*position),
+                                      "C%s" % target.get("track_id", "?")))
+        # Labels go below markers so neither a LiDAR label nor an adjacent
+        # camera label can cover the green points. At equal XY the red rim remains.
+        for point, label in lidar_points + camera_points:
+            self._draw_point_label(painter, point, label)
+        for points, color, radius in ((lidar_points, "#ff4d4d", 9),
+                                      (camera_points, "#39e36f", 5)):
+            painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
+            painter.setBrush(QtGui.QBrush(QtGui.QColor(color)))
+            for point, _ in points:
+                painter.drawEllipse(point, radius, radius)
 
     def _draw_camera_targets(self, painter):
         pen = QtGui.QPen(QtGui.QColor(220, 235, 255, 190), 2)
@@ -769,6 +774,11 @@ class DashboardWindow(QtWidgets.QMainWindow):
         hint = QtWidgets.QLabel(hint_text)
         hint.setObjectName("hint")
         map_layout.addWidget(hint)
+        self.map_status = QtWidgets.QLabel()
+        self.map_status.setObjectName("hint")
+        self.map_status.setWordWrap(True)
+        if MINIMAP_SOURCE == "pcd_map":
+            map_layout.addWidget(self.map_status)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         splitter.addWidget(camera_panel)
@@ -835,6 +845,8 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self.minimap.set_fusion_targets(fusion_targets)
         self.minimap.set_lidar_tracks(lidar_tracks)
         self.minimap.update()
+        if MINIMAP_SOURCE == "pcd_map":
+            self.map_status.setText(self.minimap.camera_map_summary())
 
         if state is None:
             self.status.setText(

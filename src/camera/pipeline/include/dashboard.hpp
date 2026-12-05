@@ -17,6 +17,7 @@ struct DashboardTarget {
     cv::Rect2f box;
     cv::Point2f pixel;
     cv::Point2f map_position;   // map 坐标系下的地面位置，单位米
+    const char* projection_status = "uncalibrated";
     bool has_field_position = false;
 };
 

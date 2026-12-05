@@ -7,6 +7,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "aravis/aravis.h"
 #include "common.hpp"
 #include "dashboard.hpp"
+#include "ground_projection.hpp"
 #include "inferer.hpp"
 #include "ros2_image_source.hpp"
 
@@ -58,17 +60,20 @@ MapToCameraPose load_pose(const cv::FileStorage& profile, const cv::Mat& camera_
     cv::Mat rotation_vector;
     profile["world_rvec"] >> rotation_vector;
     profile["world_tvec"] >> pose.translation;
-    if (rotation_vector.empty() || pose.translation.empty()) return pose;
-    cv::Mat rotation;
-    cv::Rodrigues(rotation_vector, rotation);
-    if (camera_matrix.empty()) return pose;
-    cv::Mat rotation_inverse;
-    cv::invert(rotation, rotation_inverse);
+    if (rotation_vector.total() != 3 || pose.translation.total() != 3 ||
+        camera_matrix.rows != 3 || camera_matrix.cols != 3) return pose;
+    rotation_vector.convertTo(rotation_vector, CV_64F);
+    pose.translation = pose.translation.reshape(1, 3);
+    pose.translation.convertTo(pose.translation, CV_64F);
+    cv::Mat intrinsics;
+    camera_matrix.convertTo(intrinsics, CV_64F);
+    if (!cv::checkRange(rotation_vector) || !cv::checkRange(pose.translation) ||
+        !cv::checkRange(intrinsics)) return pose;
     cv::Mat camera_matrix_inverse;
-    cv::invert(camera_matrix, camera_matrix_inverse);
-    pose.rotation = rotation;
-    pose.backproject_inverse_matrix = rotation_inverse * camera_matrix_inverse;
-    pose.backproject_offset = rotation_inverse * pose.translation;
+    if (!cv::invert(intrinsics, camera_matrix_inverse)) return pose;
+    cv::Rodrigues(rotation_vector, pose.rotation);
+    pose.backproject_inverse_matrix = pose.rotation.t() * camera_matrix_inverse;
+    pose.backproject_offset = pose.rotation.t() * pose.translation;
     pose.valid = true;
     return pose;
 }
@@ -107,14 +112,10 @@ void write_result(const cv::Mat& image,
         target.class_id = armor == result.second.end() ? -1 : static_cast<int>(armor->second.first);
         target.class_confidence = armor == result.second.end() ? 0.0f : armor->second.second;
         if (pose.valid) {
-            // backProjectPoint 的语义：给定像素和该像素对应的地图高度，求 map 平面点。
-            const cv::Point2f ground = backProjectPoint(
-                cv::Point3d(pixel.x, pixel.y, projection_height_m),
-                pose.backproject_inverse_matrix, pose.backproject_offset);
-            if (std::isfinite(ground.x) && std::isfinite(ground.y)) {
-                target.map_position = ground;
-                target.has_field_position = true;
-            }
+            target.projection_status = project_ground(
+                pixel, projection_height_m, pose.backproject_inverse_matrix,
+                pose.backproject_offset, target.map_position);
+            target.has_field_position = std::string_view(target.projection_status) == "ok";
         }
         targets.push_back(target);
     }
@@ -329,6 +330,14 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (pose.valid) {
+        const double camera_z = -pose.backproject_offset.at<double>(2);
+        std::cerr << "Map camera Z: " << camera_z
+                  << " m; projection plane Z: " << projection_height << " m." << std::endl;
+        if (camera_z <= projection_height) {
+            std::cerr << "警告：相机位于投影平面或其下方，请核对当前地图外参和 projection_height_m." << std::endl;
+        }
+    }
     DashboardPublisher dashboard(output_directory, "camera", field_width, field_height);
     rm::inferer::threads = threads > 0 ? static_cast<size_t>(threads)
                                        : std::thread::hardware_concurrency();
