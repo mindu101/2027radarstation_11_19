@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 .catkin_workspace
 .cache/
+*yaml.2026*
