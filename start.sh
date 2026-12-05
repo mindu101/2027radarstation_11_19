@@ -45,8 +45,8 @@ for arg in "$@"; do
     --no-build) build=false ;;
     -h|--help)
       echo "用法：$0 [start|restart|stop|status] [--headless] [--no-build] [--no-camera]"
-      echo '默认：增量编译、确保真实点云、重启本工程处理链路、采集背景、打开 RViz。'
-      echo 'stop 只停止本工程处理节点；雷达驱动及其 Master 保留。'
+      echo '默认：增量编译、确保真实点云、重启本工程处理链路、采集背景、打开 RViz 和 Qt 监控界面。'
+      echo 'stop 停止本工程处理节点和监控界面；雷达驱动及其 Master 保留。'
       exit 0 ;;
     *) echo "未知参数：$arg" >&2; exit 2 ;;
   esac
@@ -65,6 +65,7 @@ run_ros() {
   ' et3-live "$@"
 }
 stop_pipeline() {
+  "$ROOT/scripts/camera-dashboard.sh" stop
   "$ROOT/scripts/camera-pipeline.sh" stop || true
   "${ET3[@]}" stop camera
   if [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]; then
@@ -80,6 +81,7 @@ if [[ "$action" == status ]]; then
   "${DRIVER[@]}" ps
   "${ET3[@]}" ps
   "$ROOT/scripts/camera-pipeline.sh" status || true
+  "$ROOT/scripts/camera-dashboard.sh" status || true
   if [[ -n "$("${ET3[@]}" ps --status running -q camera)" ]]; then
     run_ros timeout --signal=INT 15s python3 /work/et3_ws/scripts/live_check.py camera --timeout 8
   fi
@@ -190,6 +192,13 @@ if [[ "$use_camera" == true ]]; then
   echo '[camera] 检查容器相机桥是否发布观测……'
   if ! run_ros timeout --signal=INT 10s rostopic echo -n1 /radar/camera/observations >/dev/null; then
     echo '相机检测已启动，但 /radar/camera/observations 没有消息；检查 camera_bridge 日志。' >&2
+    exit 1
+  fi
+fi
+if [[ "$rviz" == true ]]; then
+  echo '[dashboard] 打开 Qt 监控界面……'
+  if ! "$ROOT/scripts/camera-dashboard.sh" start; then
+    echo '处理链路已启动，但 Qt 监控界面启动失败；可单独运行 ./scripts/camera-dashboard.sh start 重试。' >&2
     exit 1
   fi
 fi

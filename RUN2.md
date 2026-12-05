@@ -50,8 +50,8 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 ### 1.1 一键启动
 
 ```bash
-./start.sh                        # 编译、检查点云、启动链路、启动相机、打开 RViz
-./start.sh --headless             # 不开 RViz
+./start.sh                        # 编译、检查点云、启动链路、启动相机、打开 RViz 和 Qt 监控界面
+./start.sh --headless             # 不开 RViz 和 Qt 监控界面
 ./start.sh --no-build             # 不重新编译
 ./start.sh --no-camera            # 不启动相机检测
 ./start.sh restart --no-build     # 重启处理链路（改了 et3.yaml 后用这个）
@@ -67,6 +67,7 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 4. 等背景、前景和轨迹都有输出。
 5. 把当前雷达站位同步进 et3.yaml 和相机外参，见第 5 节。
 6. 启动宿主机上的相机检测进程，并确认 `/radar/camera/observations` 有消息。
+7. 自动打开 Qt 监控界面（两个链路模式都支持，`--headless` 除外）。
 
 et3.yaml 里的 `fusion.input_mode` 决定走哪条链路：
 
@@ -392,7 +393,7 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<备份时间> \
 ```
 
 - 需要桌面环境（`DISPLAY`）和 `xauth`，要在桌面终端里运行。日志在 `.logs/live/camera_dashboard.log`。
-- 要先启动 `./start.sh`（或 `start-camera-radio.sh`），界面才有数据。
+- `./start.sh`（或 `start-camera-radio.sh`）默认自动打开此界面，并在 `stop` 时关闭；也可以用上述命令单独操作。
 - 右侧小地图显示什么，由 et3.yaml 的 `dashboard.minimap.source` 决定：
   - `pcd_map`（现在的设置）：画场地点云，红色是雷达轨迹，绿色是相机检测。
   - `camera_frame`：显示最新的相机快照。

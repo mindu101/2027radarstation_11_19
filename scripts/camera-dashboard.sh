@@ -5,19 +5,43 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 ET3=(docker compose -f "$root/docker/compose.yaml")
 log_dir="$root/.logs/live"
+log="$log_dir/camera_dashboard.log"
 mkdir -p "$log_dir"
+pattern='[p]ython3 /work/et3_ws/scripts/camera_dashboard.py'
+
+container_running() {
+  [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]
+}
+
+dashboard_running() {
+  "${ET3[@]}" exec -T et3 pgrep -f "$pattern" >/dev/null
+}
+
+stop_dashboard() {
+  if container_running && dashboard_running; then
+    "${ET3[@]}" exec -T et3 pkill -f "$pattern" || true
+    for ((i=0; i<20; i++)); do
+      if ! dashboard_running; then return 0; fi
+      sleep 0.25
+    done
+    echo '[dashboard] 旧监控界面未退出。' >&2
+    return 1
+  fi
+}
 
 action="${1:-start}"
 case "$action" in
   start) ;;
   stop)
-    "${ET3[@]}" exec -T et3 bash -lc \
-      'pkill -f "[p]ython3 /work/et3_ws/scripts/camera_dashboard.py" || true' 2>/dev/null || true
+    stop_dashboard
     echo '[dashboard] 已停止'
     exit 0 ;;
   status)
-    "${ET3[@]}" exec -T et3 bash -lc \
-      'pgrep -af "[p]ython3 /work/et3_ws/scripts/camera_dashboard.py" || echo "[dashboard] 未运行"'
+    if container_running && dashboard_running; then
+      echo '[dashboard] 正在运行'
+    else
+      echo '[dashboard] 未运行'
+    fi
     exit 0 ;;
   -h|--help)
     echo "用法：$0 [start|stop|status]"
@@ -35,7 +59,7 @@ if ! command -v xauth >/dev/null; then
   echo '缺少 xauth，无法向容器传递 X11 授权。' >&2
   exit 1
 fi
-if [[ -z "$("${ET3[@]}" ps --status running -q et3 2>/dev/null)" ]]; then
+if ! container_running; then
   echo '[dashboard] 启动 et3 容器……'
   "${ET3[@]}" up -d et3
 fi
@@ -47,19 +71,32 @@ chmod 600 "$auth"
 xauth nlist "$DISPLAY" | sed 's/^..../ffff/' | xauth -f "$auth" nmerge -
 [[ -s "$auth" ]] || { echo '未取得 X11 授权。' >&2; exit 1; }
 "${ET3[@]}" cp "$auth" et3:/tmp/et3.xauthority >/dev/null
-rm -f -- "$auth"
-trap - EXIT
 
+# 重启时重新读取当前配置，并避免产生重复窗口。
+stop_dashboard
+: > "$log"
 "${ET3[@]}" exec -d \
   -e "DISPLAY=$DISPLAY" \
   -e XAUTHORITY=/tmp/et3.xauthority \
   -e QT_X11_NO_MITSHM=1 \
   et3 bash -lc '
+    set -e
+    exec >/work/et3_ws/.logs/live/camera_dashboard.log 2>&1
     source /opt/ros/noetic/setup.bash
     source /work/et3_ws/devel/setup.bash
-    exec python3 /work/et3_ws/scripts/camera_dashboard.py \
-      >/work/et3_ws/.logs/live/camera_dashboard.log 2>&1
-  ' >/dev/null 2>&1
+    exec python3 /work/et3_ws/scripts/camera_dashboard.py
+  '
 
-echo "[dashboard] 已启动；日志：$log_dir/camera_dashboard.log"
-echo '[dashboard] 停止：./scripts/camera-dashboard.sh stop'
+# docker exec -d 成功只表示命令已提交，等待 Qt 窗口创建完成再报告成功。
+for ((i=0; i<60; i++)); do
+  if grep -Fxq '[dashboard] Qt window ready' "$log" && dashboard_running; then
+    echo "[dashboard] 已启动；日志：$log"
+    echo '[dashboard] 停止：./scripts/camera-dashboard.sh stop'
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "[dashboard] Qt 窗口未就绪；日志：$log" >&2
+tail -30 "$log" >&2
+stop_dashboard || true
+exit 1

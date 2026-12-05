@@ -155,10 +155,12 @@ cd /home/mindu/ET3_CA016
 当前 `et3.yaml` 的 `localization.mode` 为 `gicp`，`gicp_map_pcd` 指向已替换的 `config/RM2026.pcd`；
 原图与旧配置备份在 `src/lidar/localization/config/backup/`。
 
+默认启动 RViz 和 Qt 监控界面；`stop` 同时关闭监控界面。
+
 常用选项：
 
 ```bash
-./start.sh --headless          # 不开 RViz
+./start.sh --headless          # 不开 RViz 和 Qt 监控界面
 ./start.sh --no-camera         # 只跑激光雷达
 ./start.sh restart --no-build  # 不重新编译，重启并重新加载背景
 ```

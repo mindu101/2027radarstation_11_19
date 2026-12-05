@@ -33,6 +33,7 @@ for arg in "$@"; do
     -h|--help)
       echo "用法：$0 [start|restart|stop|status] [--headless] [--no-build]"
       echo '相机+无线电模式：不启动激光雷达和驱动；无线电有效时优先，否则使用相机。'
+      echo '默认打开 RViz 和 Qt 监控界面；--headless 不打开窗口。'
       echo '切换模式请修改 et3.yaml 的 fusion.input_mode: camera_radio | camera_lidar。'
       exit 0 ;;
     *) echo "未知参数：$arg" >&2; exit 2 ;;
@@ -63,6 +64,7 @@ run_ros() {
   ' et3-camera-radio "$@"
 }
 stop_pipeline() {
+  "$root/scripts/camera-dashboard.sh" stop
   "$root/scripts/camera-pipeline.sh" stop || true
   if [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]; then
     "${ET3[@]}" exec -T et3 python3 /work/et3_ws/scripts/stop_pipeline.py
@@ -78,6 +80,7 @@ fi
 if [[ "$action" == status ]]; then
   "${ET3[@]}" ps
   "$root/scripts/camera-pipeline.sh" status || true
+  "$root/scripts/camera-dashboard.sh" status || true
   if [[ -n "$("${ET3[@]}" ps --status running -q et3)" ]]; then
     run_ros timeout --signal=INT 8s rosnode list >/dev/null 2>&1 || true
     if run_ros timeout --signal=INT 8s rostopic echo -n1 /radar/fusion/targets >/dev/null 2>&1; then
@@ -137,6 +140,13 @@ if ! run_ros timeout --signal=INT 10s rostopic echo -n1 /radar/camera/observatio
 fi
 if ! run_ros timeout --signal=INT 10s rostopic echo -n1 /radar/fusion/targets >/dev/null; then
   fail_and_stop '融合节点没有发布 /radar/fusion/targets；检查 .logs/live/camera_radio.log。'
+fi
+if [[ "$rviz" == true ]]; then
+  echo '[dashboard] 打开 Qt 监控界面……'
+  if ! "$root/scripts/camera-dashboard.sh" start; then
+    echo '处理链路已启动，但 Qt 监控界面启动失败；可单独运行 ./scripts/camera-dashboard.sh start 重试。' >&2
+    exit 1
+  fi
 fi
 echo "启动成功。日志：$root/.logs/live/camera_radio.log"
 echo '停止：./start.sh stop（或 ./scripts/start-camera-radio.sh stop）'

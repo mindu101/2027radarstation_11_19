@@ -881,6 +881,7 @@ def main():
         spin_thread = threading.Thread(target=rospy.spin, daemon=True)
         spin_thread.start()
     window.show()
+    QtCore.QTimer.singleShot(0, lambda: print("[dashboard] Qt window ready", flush=True))
     return app.exec_()
 
 
