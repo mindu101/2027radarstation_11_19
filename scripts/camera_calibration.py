@@ -21,6 +21,12 @@ import yaml
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'src/camera/calibration'
 DEFAULT_SETTINGS = SOURCE / 'config/laboratory.yaml'
+HAND_EYE_QUALITY_LIMITS = {
+    'consistency_translation_rms_m': 0.05,
+    'consistency_rotation_rms_deg': 2.0,
+    'split_translation_difference_m': 0.10,
+    'split_rotation_difference_deg': 5.0,
+}
 
 
 def read_matrix(storage, names):
@@ -85,6 +91,21 @@ def read_extrinsics(path):
                 raise ValueError(f'{name} 需要三个分量')
             result[name] = vector.reshape(3, 1)
         result['transform_direction'] = 'map_to_camera'
+        source = storage.getNode('source')
+        if source.isString():
+            result['source'] = source.string()
+        if result.get('source') == 'lidar_hand_eye':
+            # Preserve the quality decision when regenerating a runtime profile.
+            for name in HAND_EYE_QUALITY_LIMITS:
+                node = storage.getNode(name)
+                if node.isInt() or node.isReal():
+                    result[name] = node.real()
+            for name in ('lidar_rvec', 'lidar_tvec'):
+                if not storage.getNode(name).empty():
+                    result[name] = read_matrix(storage, [name])
+            note = storage.getNode('note')
+            if note.isString():
+                result['note'] = note.string()
         return result
     finally:
         storage.release()
@@ -404,7 +425,7 @@ def open_camera_stream(settings):
     return camera, stream, pixel_format, timeout_microseconds
 
 
-def grab_latest(stream, timeout_microseconds):
+def grab_latest(stream, timeout_microseconds, *, with_timestamp=False):
     """等待一帧并丢弃积压，返回最新的原始图像数组。"""
     from gi.repository import Aravis
     buffer = stream.timeout_pop_buffer(timeout_microseconds)
@@ -419,13 +440,21 @@ def grab_latest(stream, timeout_microseconds):
     try:
         if buffer.get_status() != Aravis.BufferStatus.SUCCESS:
             raise ValueError(f'图像传输失败 {buffer.get_status()}')
+        if with_timestamp:
+            received_at = time.time()
+            buffer_time = buffer.get_system_timestamp() * 1e-9
+            if buffer_time > 0 and abs(received_at - buffer_time) <= 5.0:
+                timestamp, source = buffer_time, 'aravis_system'
+            else:
+                timestamp, source = received_at, 'host_dequeue'
         width = buffer.get_image_width()
         height = buffer.get_image_height()
         padding, _ = buffer.get_image_padding()
         stride = width + padding
         rows = np.frombuffer(bytes(buffer.get_image_data()), dtype=np.uint8,
                              count=height * stride).reshape(height, stride)
-        return rows[:, :width].copy()
+        image = rows[:, :width].copy()
+        return (image, timestamp, received_at, source) if with_timestamp else image
     finally:
         stream.push_buffer(buffer)
 

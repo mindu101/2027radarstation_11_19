@@ -1,7 +1,29 @@
 #pragma once
 
 #include <cmath>
+#include <string>
 #include <opencv2/core.hpp>
+
+inline bool has_usable_projection_quality(const cv::FileStorage& profile) {
+    std::string source;
+    profile["source"] >> source;
+    if (source != "lidar_hand_eye") return true;
+
+    // Match the limits used by scripts/camera_lidar_calibration.py.
+    const struct { const char* name; double maximum; } limits[] = {
+        {"consistency_translation_rms_m", 0.05},
+        {"consistency_rotation_rms_deg", 2.0},
+        {"split_translation_difference_m", 0.10},
+        {"split_rotation_difference_deg", 5.0},
+    };
+    for (const auto& limit : limits) {
+        const auto node = profile[limit.name];
+        if (!node.isInt() && !node.isReal()) return false;
+        const double value = node.real();
+        if (!std::isfinite(value) || value < 0.0 || value > limit.maximum) return false;
+    }
+    return true;
+}
 
 // Optical ray in map coordinates: p_map = camera_origin + depth * ray_dir.
 // A finite intersection behind the camera is not a valid observation.

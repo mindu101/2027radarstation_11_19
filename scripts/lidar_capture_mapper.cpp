@@ -130,6 +130,7 @@ class LidarMapper {
     private_nh_.param("carve_margin", carve_margin_, 0.35);
     private_nh_.param("carve_rays", carve_rays_, 2000);
     private_nh_.param("pose_log", pose_log_path_, std::string(""));
+    private_nh_.param("calibration_mode", calibration_mode_, false);
 
     enabled_ = start_enabled_;
     tracking_ = enabled_ ? "init" : "paused";
@@ -149,7 +150,7 @@ class LidarMapper {
       if (!pose_log_stream_) {
         ROS_WARN("cannot open pose log: %s", pose_log_path_.c_str());
       } else {
-        pose_log_stream_ << "# wall_time,x,y,z,qx,qy,qz,qw\n";
+        pose_log_stream_ << "# timestamp,x,y,z,qx,qy,qz,qw,host_receive_time,timestamp_source,gicp_fitness\n";
         ROS_INFO("pose log: %s", pose_log_path_.c_str());
       }
     }
@@ -177,6 +178,7 @@ class LidarMapper {
 
  private:
   void cloudCallback(const sensor_msgs::PointCloud2::ConstPtr &message) {
+    const double received_at = ros::WallTime::now().toSec();
     bool enabled;
     uint64_t reset_stamp;
     Eigen::Matrix4f pose;
@@ -232,7 +234,7 @@ class LidarMapper {
     }
 
     Eigen::Matrix4f guess = pose;
-    if (has_prev && has_prev_prev) {
+    if (!calibration_mode_ && has_prev && has_prev_prev) {
       // Constant-velocity prediction in the map frame.
       Eigen::Matrix4f motion = pose * prev_pose.inverse();
       guess = motion * pose;
@@ -266,13 +268,30 @@ class LidarMapper {
       if (tracking_ok) {
         aligned_pose = gicp.getFinalTransformation();
         // Reject implausible jumps (GICP can latch onto a wrong place).
-        Eigen::Matrix4f delta = aligned_pose * guess.inverse();
+        Eigen::Matrix4f delta = calibration_mode_ ?
+            (guess.inverse() * aligned_pose).eval() : (aligned_pose * guess.inverse()).eval();
         const float translation = delta.block<3, 1>(0, 3).norm();
         Eigen::AngleAxisf rotation(delta.block<3, 3>(0, 0));
         const float angle_deg = std::abs(rotation.angle()) * 180.0f / M_PI;
-        if (translation > max_step_translation_ ||
-            angle_deg > max_step_rotation_deg_) {
+        // During slow hand-eye capture, compare against the last accepted pose.
+        // A rejected registration stays out of both the map and the pose log.
+        const double translation_limit = calibration_mode_
+            ? std::min(max_step_translation_, 0.20) : max_step_translation_;
+        const double rotation_limit = calibration_mode_
+            ? std::min(max_step_rotation_deg_, 12.0) : max_step_rotation_deg_;
+        if (!aligned_pose.allFinite() || translation > translation_limit ||
+            angle_deg > rotation_limit) {
           tracking_ok = false;
+          if (calibration_mode_) {
+            // Side-band feedback for the host camera preview, not a pose sample.
+            if (pose_log_stream_.is_open()) {
+              pose_log_stream_ << std::fixed << std::setprecision(9)
+                               << "# jump," << received_at << ',' << translation << ','
+                               << angle_deg << std::endl;
+            }
+            ROS_WARN_THROTTLE(1.0, "rejecting calibration pose step: %.3f m, %.2f deg",
+                              translation, angle_deg);
+          }
         }
       }
     } else {
@@ -320,7 +339,7 @@ class LidarMapper {
       last_scan_map_ = downsample(in_map, source_voxel_);
     }
     bootstrapTarget(*in_map);
-    publishPose(message->header.stamp);
+    publishPose(message->header.stamp, received_at, fitness, used_icp);
     publishStatus();
   }
 
@@ -563,7 +582,7 @@ class LidarMapper {
     publishStatus();
   }
 
-  void publishPose(const ros::Time &stamp) {
+  void publishPose(const ros::Time &stamp, double received_at, float fitness, bool used_icp) {
     Eigen::Matrix4f pose;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -583,12 +602,19 @@ class LidarMapper {
     message.pose.orientation.w = quaternion.w();
     pose_pub_.publish(message);
 
-    if (pose_log_stream_.is_open()) {
+    if (pose_log_stream_.is_open() && (!calibration_mode_ || used_icp)) {
+      const double source_stamp = stamp.toSec();
+      const bool usable_stamp = !stamp.isZero() && std::abs(received_at - source_stamp) <= 5.0;
+      if (calibration_mode_ && !usable_stamp) {
+        ROS_WARN_THROTTLE(5.0, "cloud timestamp is not in host wall time; using callback receipt");
+      }
       pose_log_stream_ << std::fixed << std::setprecision(9)
-                       << ros::WallTime::now().toSec() << ','
+                       << (usable_stamp ? source_stamp : received_at) << ','
                        << pose(0, 3) << ',' << pose(1, 3) << ',' << pose(2, 3) << ','
                        << quaternion.x() << ',' << quaternion.y() << ','
-                       << quaternion.z() << ',' << quaternion.w() << std::endl;
+                       << quaternion.z() << ',' << quaternion.w() << ',' << received_at << ','
+                       << (usable_stamp ? "cloud_header" : "host_receive") << ','
+                       << fitness << std::endl;
     }
   }
 
@@ -691,6 +717,7 @@ class LidarMapper {
   double publish_period_;
   double target_period_;
   bool start_enabled_;
+  bool calibration_mode_;
   bool carve_enabled_;
   double carve_margin_;
   int carve_rays_;

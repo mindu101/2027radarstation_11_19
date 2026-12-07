@@ -180,7 +180,10 @@ int main(int argc, char** argv) {
         profile["distortion_coefficients"] >> distortion_coefficients;
     else
         profile["dist_coeffs"] >> distortion_coefficients;
-    MapToCameraPose pose = profile.isOpened() ? load_pose(profile, camera_matrix) : MapToCameraPose{};
+    const bool projection_allowed = profile.isOpened() && has_usable_projection_quality(profile);
+    if (profile.isOpened() && !projection_allowed)
+        std::cerr << "警告：手眼外参没有通过质量校验，仅输出检测框." << std::endl;
+    MapToCameraPose pose = projection_allowed ? load_pose(profile, camera_matrix) : MapToCameraPose{};
     if (!pose.valid) std::cerr << "警告：缺少 map 到相机的有效外参，融合位置不可用." << std::endl;
 
     const std::string model_directory = read_optional<std::string>(model_settings, "directory", "");
@@ -316,7 +319,7 @@ int main(int argc, char** argv) {
                                     new_camera_matrix, image_size, CV_32FC2,
                                     undistort_map_x, undistort_map_y);
         camera_matrix = new_camera_matrix;
-        if (profile.isOpened()) pose = load_pose(profile, camera_matrix);
+        if (projection_allowed) pose = load_pose(profile, camera_matrix);
     }
     if (rotate_180) {
         if (camera_matrix.empty()) {
@@ -326,7 +329,7 @@ int main(int argc, char** argv) {
             // 主点随之镜像，外参必须按倒装相机的约定写入（见 camera_lidar_calibration.py apply --camera-rotate-180）。
             camera_matrix.at<double>(0, 2) = width - 1 - camera_matrix.at<double>(0, 2);
             camera_matrix.at<double>(1, 2) = height - 1 - camera_matrix.at<double>(1, 2);
-            if (profile.isOpened()) pose = load_pose(profile, camera_matrix);
+            if (projection_allowed) pose = load_pose(profile, camera_matrix);
         }
     }
 

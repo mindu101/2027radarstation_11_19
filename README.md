@@ -303,7 +303,8 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 # 1. 释放相机，启动雷达 mapper（输出位姿日志）并打开棋盘采集窗口
 ./scripts/camera-lidar-calibration.sh capture
 
-# 2. 保持标定板固定，缓慢移动相机+雷达刚体，让标定板从不同角度可见
+# 2. 保持标定板固定，换到新姿态后停稳，确认整块棋盘入画
+#    LiDAR: tracking 时点击 Steady / Capture（或按空格），看到 Saved #N (paired) 再移动
 #    按 Q/ESC 结束；脚本会自动求解
 
 # 3. 结果
@@ -316,8 +317,12 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 - 每一帧满足 `T_map_lidar * X * T_cam_board = T_map_board`（常数）；
   `cv2.calibrateHandEye` 求解眼睛在手上的 `T_cam2gripper`，即 `X = T_lidar_cam`。
 - 输出包含样本数、棋盘重投影 RMS、`T_map_lidar X T_cam_board` 的一致性、
-  相对运动跨度，以及分半求解差异；至少 8 组，建议 15 组以上不同姿态。
-- 前 1 秒的 mapper bootstrap 默认丢弃；时间同步用 wall time，容差默认 0.10 s。
+  相对运动跨度和两组独立求解的差异。结果通过质量检查后才写出。至少采集 8 组有效样本，建议采集 15 组以上不同姿态。
+- 默认跳过雷达位姿日志开头 1 秒。相机优先用 Aravis 缓冲区的系统时间，雷达优先用点云头时间。
+  配对默认要求前后雷达位姿距相机时间各不超过 0.10 秒。
+- 默认只录入手动触发后通过棋盘检测、重投影检查并与雷达位姿配对的帧。
+  窗口会实时显示雷达跟踪状态；若红色提示跳变或位姿断更，退回上一个正常的姿态，等跟踪恢复再点。
+  要恢复移动中自动采样，使用 `capture --auto`。
 - 只采数据：`capture --no-solve`；单独求解：
   `solve --board-data ... --lidar-poses ...`。
 - 标定板尺寸/内参来自 `config/laboratory.yaml` 和 `data/intrinsics.yaml`（当前 11×8、2 cm）。
@@ -345,7 +350,7 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 ### 当前标定文件状态（重要）
 
 `src/camera/calibration/data/extrinsics.yaml` 和 `laboratory.yaml` 现在由相机-雷达
-手眼标定写回（`source: lidar_hand_eye`），内参来自 `data/intrinsics.yaml`。它对应：
+手眼标定写回（`source: lidar_hand_eye`），内参来自 `data/intrinsics.yaml`。现有旧文件缺少通过校验的外参质量指标，相机流程会保留图像检测，暂停地图投影。这些旧文件记录的坐标约定包括：
 
 - 旧外参采用旋转 180° 的约定；海康直连使用新标定的未旋转外参；
 - 固定雷达站的 `T_map_lidar`（写入时的 `--lidar-map-pose`）。

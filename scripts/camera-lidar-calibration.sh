@@ -24,18 +24,25 @@ Usage: ./scripts/camera-lidar-calibration.sh <capture|solve|apply|status> [optio
 
 capture:
   Starts the LiDAR mapper (paused=false, no GUI, pose log) and the host camera
-  board capture. Keep the chessboard fixed and move the camera+LiDAR rig slowly.
-  After capture it solves X automatically unless --no-solve is given.
+  board capture. Keep the board fixed; stop at each new pose and click
+  Steady / Capture (or SPACE) when LiDAR is tracking. Wait for Saved (paired),
+  then move to the next pose. If LiDAR loses tracking, return to the last good pose.
+  Q/ESC finishes capture and solves X unless --no-solve is given.
 
     --result FILE       Final X YAML (default src/camera/calibration/data/lidar_extrinsics.yaml)
     --calib-dir DIR     CSV/pose-log directory (default .logs/camera_lidar_calib)
     --no-solve          Only capture; print the solve command
+    --auto              Record automatically while moving (previous behavior)
+    --time-tolerance SEC       Maximum gap to each LiDAR neighbor (default 0.10)
+    --lidar-time-offset SEC    Add time offset to the camera time (default 0)
+    --skip-initial-seconds SEC Skip mapper startup (default 1.0)
     --duration SEC      Stop the camera capture after SEC seconds
     --max-samples N     Maximum accepted board samples (default 300)
     --save-images DIR   Also save accepted camera frames
     --rotate-180        Rotate preview/saved frames 180° (detection stays on raw pixels)
-    --gate-width PX     Low-resolution board pre-check width (default 640, 0 disables);
-                        the full-resolution detector only runs after the gate passes
+    --gate-width PX     Low-resolution board pre-check in --auto (default 640, 0 disables)
+    --gate-retry-interval SEC   Wait after a full-resolution miss before retrying
+                                on a pre-check miss (default 0.5, 0 disables retries)
     (other options are passed to scripts/camera_lidar_calibration.py capture)
 
 solve:
@@ -43,6 +50,7 @@ solve:
     --lidar-poses FILE  LiDAR pose CSV (default: newest in --calib-dir)
     --output FILE       X YAML (default src/camera/calibration/data/lidar_extrinsics.yaml)
     --time-tolerance SEC       default 0.10
+    --lidar-time-offset SEC    add this offset to the camera time when querying LiDAR
     --skip-initial-seconds SEC default 1.0
     --keyframe-rotation-deg    default 5.0
     --keyframe-translation-m   default 0.05
@@ -82,11 +90,17 @@ case "$action" in
     result="$default_result"
     no_solve=0
     extra=()
+    pairing=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --result) [[ $# -ge 2 ]] || { echo '--result needs a file' >&2; exit 2; }; result=$2; shift 2 ;;
         --calib-dir) [[ $# -ge 2 ]] || { echo '--calib-dir needs a directory' >&2; exit 2; }; calib_dir=$2; shift 2 ;;
         --no-solve) no_solve=1; shift ;;
+        --time-tolerance|--lidar-time-offset|--skip-initial-seconds)
+          [[ $# -ge 2 ]] || { echo "$1 needs a value" >&2; exit 2; }
+          pairing+=("$1" "$2"); shift 2 ;;
+        --time-tolerance=*|--lidar-time-offset=*|--skip-initial-seconds=*)
+          pairing+=("$1"); shift ;;
         --help|-h) usage; exit 0 ;;
         *) extra+=("$1"); shift ;;
       esac
@@ -112,7 +126,7 @@ case "$action" in
     board_csv="$calib_dir/board_poses_$stamp.csv"
     pose_log="$calib_dir/lidar_poses_$stamp.csv"
     echo "[calib] Starting the LiDAR mapper with pose log: $pose_log"
-    "$root/scripts/lidar-capture.sh" --no-gui --start-enabled \
+    "$root/scripts/lidar-capture.sh" --no-gui --start-enabled --calibration-mode \
       --pose-log "$pose_log" --out-dir "$calib_dir"
     started=1
     cleanup() {
@@ -122,8 +136,9 @@ case "$action" in
       fi
     }
     trap cleanup EXIT INT TERM
-    echo '[calib] Hold the rig still for about one second, then move it slowly.'
-    python3 "$python" capture "${extra[@]}" --output "$board_csv"
+    echo '[calib] Hold the rig still for about one second at startup for the LiDAR mapper.'
+    python3 "$python" capture "${extra[@]}" "${pairing[@]}" \
+      --output "$board_csv" --lidar-poses "$pose_log"
     cleanup
     trap - EXIT INT TERM
     if [[ -s "$pose_log" ]]; then
@@ -133,13 +148,15 @@ case "$action" in
     fi
     if [[ "$no_solve" == 1 ]]; then
       echo '[calib] Capture finished. Solve with:'
-      echo "  ./scripts/camera-lidar-calibration.sh solve --board-data '$board_csv' --lidar-poses '$pose_log' --output '$result'"
+      printf '  %q ' "$root/scripts/camera-lidar-calibration.sh"
+      printf '%q ' solve --board-data "$board_csv" --lidar-poses "$pose_log" --output "$result" "${pairing[@]}"
+      printf '\n'
       exit 0
     fi
     python3 "$python" solve --board-data "$board_csv" --lidar-poses "$pose_log" \
-      --output "$result"
+      --output "$result" "${pairing[@]}"
     echo '[calib] X saved. To write the fixed map->camera profile:'
-    echo "  ./scripts/camera-lidar-calibration.sh apply --input '$result' --yes"
+    echo "  $root/scripts/camera-lidar-calibration.sh apply --input '$result' --yes"
     echo '  (add --lidar-map-pose x y z roll pitch yaw if the rig is not at the map origin)'
     ;;
 

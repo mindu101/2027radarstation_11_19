@@ -41,6 +41,7 @@ Options:
   --no-gui                Start only the mapper (no X11, no mapping window)
   --start-enabled         Start the mapper enabled (default: paused)
   --pose-log PATH         Write map<-ws_scan poses as a wall-time CSV
+  --calibration-mode     Use slow-motion registration limits for hand-eye capture
   --driver-root DIR       Radar driver project (default /home/mindu/radar/radar_docker)
   -h, --help              Show this help
 
@@ -75,6 +76,7 @@ skip_check=0
 no_gui=0
 start_enabled=0
 pose_log=""
+calibration_mode=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -94,6 +96,7 @@ while [[ $# -gt 0 ]]; do
     --no-gui) no_gui=1; shift ;;
     --start-enabled) start_enabled=1; shift ;;
     --pose-log) [[ $# -ge 2 ]] || { echo '--pose-log needs a value' >&2; exit 2; }; pose_log=$2; shift 2 ;;
+    --calibration-mode) calibration_mode=true; shift ;;
     --driver-root) [[ $# -ge 2 ]] || { echo '--driver-root needs a directory' >&2; exit 2; }; RADAR_ROOT=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -319,7 +322,7 @@ if [[ "$carve" == 1 ]]; then carve_flag=true; fi
 start_enabled_flag=false
 if [[ "$start_enabled" == 1 ]]; then start_enabled_flag=true; fi
 
-mapper_args="_input_topic:=$topic _save_dir:=$container_out_dir _min_hits:=$min_hits _min_span_seconds:=$min_span _map_voxel:=$map_voxel _match_voxel:=$match_voxel _source_voxel:=$source_voxel _min_range:=$min_range _max_range:=$max_range _fitness_threshold:=$fitness_threshold _carve_enabled:=$carve_flag _start_enabled:=$start_enabled_flag $pose_log_arg"
+mapper_args="_input_topic:=$topic _save_dir:=$container_out_dir _min_hits:=$min_hits _min_span_seconds:=$min_span _map_voxel:=$map_voxel _match_voxel:=$match_voxel _source_voxel:=$source_voxel _min_range:=$min_range _max_range:=$max_range _fitness_threshold:=$fitness_threshold _carve_enabled:=$carve_flag _start_enabled:=$start_enabled_flag _calibration_mode:=$calibration_mode $pose_log_arg"
 
 if [[ "$mapper_already_running" == 0 ]]; then
   echo '[lidar-capture] Starting the GICP mapper...'

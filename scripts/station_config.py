@@ -151,31 +151,20 @@ def current_world():
 
 
 def raw_lidar_extrinsics():
-    """Return (X_raw, input_path). input_path is None when a temp file is needed."""
+    """Return the validated raw transform and its recorded quality metrics."""
     solved = CALIBRATION_DIR / 'data/lidar_extrinsics.yaml'
     if solved.is_file():
-        return cal.read_lidar_extrinsics(solved), solved
+        return cal.read_validated_hand_eye(solved)
 
     profile = CALIBRATION_DIR / 'data/extrinsics.yaml'
     if not profile.is_file():
         raise ValueError('no lidar_extrinsics.yaml and no camera profile')
-    storage = cv2.FileStorage(str(profile), cv2.FILE_STORAGE_READ)
-    try:
-        note = storage.getNode('note').string() if not storage.getNode('note').empty() else ''
-    finally:
-        storage.release()
-    matrix = cal.read_lidar_extrinsics(profile)
-    if 'camera_rotate_180=1' in note:
-        # The current profile stores X_rot = X_raw * Rz(180); recover X_raw.
-        rotate = np.eye(4)
-        rotate[:3, :3] = cal.euler_to_rotation(0.0, 0.0, 180.0)
-        matrix = matrix @ rotate
-    return matrix, None
+    return cal.read_validated_hand_eye(profile, profile=True)
 
 
 def update_camera_profile(pose, rotate_180, threshold_translation, threshold_rotation):
     x, y, z, roll, pitch, yaw = pose
-    X_raw, input_path = raw_lidar_extrinsics()
+    X_raw, quality = raw_lidar_extrinsics()
     X_runtime = X_raw
     if rotate_180:
         rotate = np.eye(4)
@@ -197,16 +186,7 @@ def update_camera_profile(pose, rotate_180, threshold_translation, threshold_rot
                   % (translation_delta, rotation_delta))
             return False
 
-    if input_path is None:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        input_path = STATE_DIR / ('lidar_raw_%s.yaml' % datetime.now().strftime('%Y%m%d_%H%M%S'))
-        storage = cv2.FileStorage(str(input_path), cv2.FILE_STORAGE_WRITE)
-        storage.write('transform_direction', 'lidar_from_camera')
-        storage.write('lidar_matrix', X_raw)
-        storage.release()
-
     args = argparse.Namespace(
-        input=input_path,
         extrinsics=CALIBRATION_DIR / 'data/extrinsics.yaml',
         profile=CALIBRATION_DIR / 'data/laboratory.yaml',
         intrinsics=CALIBRATION_DIR / 'data/intrinsics.yaml',
@@ -214,7 +194,7 @@ def update_camera_profile(pose, rotate_180, threshold_translation, threshold_rot
         yes=True,
         camera_rotate_180=rotate_180,
     )
-    cal.apply_result(args)
+    cal.apply_result(args, validated=(X_raw, quality))
     print('camera profile: updated for current station pose')
     return True
 

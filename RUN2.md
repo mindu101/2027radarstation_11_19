@@ -341,15 +341,20 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<备份时间> \
 ./scripts/camera-lidar-calibration.sh status     # 看当前结果和最近的数据
 ```
 
-采集前先 `./scripts/lidar-capture.sh stop`，否则会拒绝启动。开始后先保持不动约一秒，再慢慢移动，并且要有明显的转动。
+采集前先 `./scripts/lidar-capture.sh stop`，否则会拒绝启动。开始后先保持不动约一秒，让雷达建图初始化。
+之后每换一个姿态，等设备停稳且整块棋盘入画，点击预览下方的 **Steady / Capture**（或按空格）。
+显示 `Saved (paired)`（带样本编号）再移动；此时相机和雷达已配对。
+如果 `LiDAR: JUMP rejected` 或 `LiDAR: no recent pose` 变红，采样按钮会暂时禁用；慢慢退回上一个跟踪正常的姿态，等 `LiDAR: tracking` 再点。按 Q/ESC 结束。
+默认移动途中不自动录样；若要恢复自动录样，使用 `capture --auto`。
 
 求完会打印几个质量指标，也会存进 `lidar_extrinsics.yaml`：
 
-- 一致性误差：平移超过 0.05 米或旋转超过 2 度会提示质量差，要放慢速度、多换几个角度重采。
-- 转动范围：小于 15 度会提示转得不够，旋转部分不可靠。
+- 固定棋盘的一致性阈值为 0.05 米和 2 度，两组独立求解的差值阈值为 0.10 米和 5 度。超限时保留原有文件。
+- 至少绕两个方向缓慢转动，尽量让棋盘始终完整入画。若有效样本不足或转动过于单一，求解会退出。
 - `--no-solve` 只采集不求解。
 
 求出的结果存在 `src/camera/calibration/data/lidar_extrinsics.yaml`，原始数据存在 `.logs/camera_lidar_calib/`。
+`apply` 和启动同步会校验手眼结果。缺少有效质量指标的旧手眼 profile 只用于图像检测，不参与地图坐标投影。
 
 求解只得到相机相对雷达的位置，还要用 `apply` 结合雷达站位算出 map 到相机的外参：
 
