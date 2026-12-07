@@ -26,6 +26,8 @@ intrinsics:
   board_rows: 8                 # 纵向内角点数
   square_size_meters: 0.02      # 实测单格边长（米）
   minimum_views: 8
+  maximum_views: 90             # 只使用按修改时间排序的最新照片
+  et3_file: ../../../lidar/localization/config/et3.yaml
   file: ../data/intrinsics.yaml
 extrinsics:
   file: ../data/extrinsics.yaml

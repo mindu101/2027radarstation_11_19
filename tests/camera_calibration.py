@@ -2,6 +2,7 @@
 # 来源：本工程用 OpenCV 投影生成棋盘测试图，核对内外参和 YAML 导入。
 """在临时目录生成标定板图像，验证命令行入口和 map 到相机的外参方向。"""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -13,16 +14,45 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMAND = ROOT / 'scripts/camera_calibration.py'
 CONFIG = ROOT / 'src/camera/calibration/config/laboratory.yaml'
 
+import importlib.util
+spec = importlib.util.spec_from_file_location('camera_calibration_tool', COMMAND)
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+
 
 def run():
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         config = directory / 'settings.yaml'
         settings = yaml.safe_load(CONFIG.read_text())
-        settings['intrinsics'].update(image_pattern='board-*.png', file='intrinsics.yaml')
+        settings['intrinsics'].update(image_pattern='board-*.png', file='intrinsics.yaml',
+                                      et3_file=str(directory / 'et3.yaml'))
         settings['extrinsics']['file'] = 'extrinsics.yaml'
         settings['profile'] = 'profile.yaml'
         config.write_text(yaml.safe_dump(settings))
+
+        recent = []
+        for index in range(95):
+            image = directory / f'order-{index:03d}.png'
+            image.touch()
+            os.utime(image, ns=(index + 1, index + 1))
+            recent.append(str(image))
+        assert tool.newest_images(directory / 'order-*.png') == recent[-90:]
+
+        et3 = directory / 'et3.yaml'
+        et3.write_text('# custom comment\nlocalization:\n  mode: gicp\n\n'
+                       '# =============================================================================\n'
+                       '# [全局] test\n')
+        tool.write_intrinsics_to_et3(et3, {
+            'image_width': 640,
+            'image_height': 480,
+            'camera_matrix': np.eye(3),
+            'distortion_coefficients': np.zeros((1, 5)),
+        })
+        et3_config = yaml.safe_load(et3.read_text())
+        assert et3_config['localization']['mode'] == 'gicp'
+        assert et3_config['camera_calibration']['image_width'] == 640
+        assert '# custom comment' in et3.read_text()
 
         matrix = np.array([[800., 0., 320.], [0., 810., 240.], [0., 0., 1.]])
         # 实验室棋盘为 11x8 内角点，即 12x9 个方格。
@@ -40,10 +70,6 @@ def run():
             assert cv2.imwrite(str(directory / f'board-{index}.png'), image)
 
         # 采集预览的实时棋盘检测必须能画出与配置一致的完整棋盘角点。
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('camera_calibration_tool', COMMAND)
-        tool = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tool)
         board_size = (settings['intrinsics']['board_columns'],
                       settings['intrinsics']['board_rows'])
         sample = cv2.imread(str(directory / 'board-0.png'))

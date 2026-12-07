@@ -8,7 +8,9 @@
 """
 import argparse
 import glob
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,7 @@ import yaml
 PROJECT = Path(__file__).resolve().parents[1]
 SOURCE = PROJECT / 'src/camera/calibration'
 DEFAULT_SETTINGS = SOURCE / 'config/laboratory.yaml'
+ET3_CONFIG = PROJECT / 'src/lidar/localization/config/et3.yaml'
 HAND_EYE_QUALITY_LIMITS = {
     'consistency_translation_rms_m': 0.05,
     'consistency_rotation_rms_deg': 2.0,
@@ -128,10 +131,54 @@ def write_parameters(path, parameters):
         temporary_path.unlink(missing_ok=True)
 
 
+def newest_images(pattern, maximum_views=90):
+    image_paths = [Path(path) for path in glob.glob(str(pattern))]
+    image_paths.sort(key=lambda path: (path.stat().st_mtime_ns, str(path)))
+    return [str(path) for path in image_paths[-maximum_views:]]
+
+
+def write_intrinsics_to_et3(path, intrinsics):
+    text = path.read_text(encoding='utf-8')
+    parameters = {
+        'image_width': int(intrinsics['image_width']),
+        'image_height': int(intrinsics['image_height']),
+        'camera_matrix': np.asarray(intrinsics['camera_matrix']).tolist(),
+        'distortion_coefficients': np.asarray(
+            intrinsics['distortion_coefficients']).reshape(-1).tolist(),
+    }
+    block = '# 相机内参由 scripts/camera_calibration.py intrinsics 自动更新。\n'
+    block += yaml.safe_dump({'camera_calibration': parameters}, allow_unicode=True,
+                            sort_keys=False)
+    pattern = re.compile(
+        r'(?:# 相机内参由 scripts/camera_calibration\.py intrinsics 自动更新。\n)?'
+        r'^camera_calibration:\n(?:^[ \t]+.*\n)*', re.MULTILINE)
+    if pattern.search(text):
+        updated = pattern.sub(block, text, count=1)
+    else:
+        marker = '# =============================================================================\n# [全局]'
+        if marker not in text:
+            raise ValueError(f'{path} 缺少全局配置段标记')
+        updated = text.replace(marker, block + '\n' + marker, 1)
+    yaml.safe_load(updated)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                     suffix='.yaml', delete=False) as pending:
+        temporary_path = Path(pending.name)
+        pending.write(updated)
+    try:
+        os.chmod(temporary_path, path.stat().st_mode & 0o777)
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def calibrate_intrinsics(settings, directory):
-    image_paths = sorted(glob.glob(str(directory / settings['image_pattern'])))
+    maximum_views = int(settings.get('maximum_views', 90))
+    if maximum_views <= 0:
+        raise ValueError('intrinsics.maximum_views 必须为正整数')
+    image_paths = newest_images(directory / settings['image_pattern'], maximum_views)
     if not image_paths:
         raise ValueError('没有找到棋盘格照片，请检查 image_pattern')
+    print(f'使用最新 {len(image_paths)} 张棋盘格照片求解内参')
     build_directory = PROJECT / 'build/camera_calibration'
     subprocess.run(['cmake', '-S', str(SOURCE), '-B', str(build_directory)], check=True)
     subprocess.run(['cmake', '--build', str(build_directory)], check=True)
@@ -146,8 +193,13 @@ def calibrate_intrinsics(settings, directory):
         result = Path(temporary) / 'result.yaml'
         subprocess.run([str(build_directory / 'intrinsic_solver'), str(job_path), str(result)],
                        check=True)
-        read_intrinsics(result)
+        intrinsics = read_intrinsics(result)
         result.replace(destination)
+    et3_path = Path(settings.get('et3_file', ET3_CONFIG))
+    if not et3_path.is_absolute():
+        et3_path = directory / et3_path
+    write_intrinsics_to_et3(et3_path, intrinsics)
+    print(f'已将内参写入全局配置 {et3_path}')
     return destination
 
 
