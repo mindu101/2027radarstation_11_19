@@ -367,10 +367,12 @@ int main(int argc, char** argv) {
     auto previous_frame = std::chrono::steady_clock::now();
     std::string bayer_conversion;
     camera_settings["bayer_conversion"] >> bayer_conversion;
-    const int bayer_code = bayer_conversion == "BayerRG" ? cv::COLOR_BayerRG2BGR
-                           : bayer_conversion == "BayerGR" ? cv::COLOR_BayerGR2BGR
-                           : bayer_conversion == "BayerGB" ? cv::COLOR_BayerGB2BGR
-                                                            : cv::COLOR_BayerBG2BGR;
+    // OpenCV 的 Bayer*2BGR 常量命名与 CFA 的角点标签容易混淆：
+    // 对应输入 CFA 时要使用相反的排列名，否则红、蓝通道会互换。
+    const int bayer_code = bayer_conversion == "BayerRG" ? cv::COLOR_BayerBG2BGR
+                           : bayer_conversion == "BayerGR" ? cv::COLOR_BayerGB2BGR
+                           : bayer_conversion == "BayerGB" ? cv::COLOR_BayerGR2BGR
+                                                            : cv::COLOR_BayerRG2BGR;
     bool first_frame_pending = !first_image.empty();
     while (running) {
         cv::Mat image;
