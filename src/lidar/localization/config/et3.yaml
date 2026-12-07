@@ -39,10 +39,24 @@
 
 # 相机内参由 scripts/camera_calibration.py intrinsics 自动更新。
 camera_calibration:
-  image_width: 0
-  image_height: 0
-  camera_matrix: []
-  distortion_coefficients: []
+  image_width: 1440
+  image_height: 1080
+  camera_matrix:
+  - - 2344.918173877135
+    - 0.0
+    - 685.5955074275008
+  - - 0.0
+    - 2343.4725234631246
+    - 569.488713218157
+  - - 0.0
+    - 0.0
+    - 1.0
+  distortion_coefficients:
+  - -0.053858265580391564
+  - -0.3329394249553162
+  - 0.003428324149630274
+  - -0.005303223185585538
+  - 0.0
 
 # =============================================================================
 # [全局] 坐标系与盲区
