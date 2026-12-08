@@ -458,6 +458,7 @@ class MinimapView(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
             self._draw_camera_frame_label(painter, rect)
+            self._draw_camera_count(painter, rect)
             painter.end()
             return
 
@@ -473,6 +474,7 @@ class MinimapView(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
             self._draw_pcd_targets(painter)
+            self._draw_camera_count(painter, rect)
             painter.end()
             return
 
@@ -488,7 +490,25 @@ class MinimapView(QtWidgets.QWidget):
         self._draw_camera_targets(painter)
         self._draw_fusion_targets(painter)
         self._draw_legend(painter, rect)
+        self._draw_camera_count(painter, rect)
         painter.end()
+
+    def _draw_camera_count(self, painter, rect):
+        """Show every current camera track, including targets without a recognized ID."""
+        label = f"Camera vehicles: {len(self.camera_targets)}"
+        font = QtGui.QFont(painter.font())
+        font.setPointSize(10)
+        font.setBold(True)
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        width = metrics.horizontalAdvance(label) + 20
+        height = metrics.height() + 12
+        box = QtCore.QRectF(rect.right() - width - 8, rect.top() + 8, width, height)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(8, 12, 18, 215))
+        painter.drawRoundedRect(box, 5, 5)
+        painter.setPen(QtGui.QColor("#9fe6a0"))
+        painter.drawText(box, QtCore.Qt.AlignCenter, label)
 
     def _draw_camera_frame_label(self, painter, rect):
         label = "camera frame"
@@ -734,9 +754,9 @@ class DashboardWindow(QtWidgets.QMainWindow):
         camera_panel = QtWidgets.QWidget()
         camera_layout = QtWidgets.QVBoxLayout(camera_panel)
         camera_layout.setContentsMargins(8, 8, 4, 8)
-        camera_title = QtWidgets.QLabel("Camera view  ·  YOLO + ByteTrack + PnP")
-        camera_title.setObjectName("panelTitle")
-        camera_layout.addWidget(camera_title)
+        self.camera_title = QtWidgets.QLabel("Camera view  ·  YOLO + ByteTrack + PnP")
+        self.camera_title.setObjectName("panelTitle")
+        camera_layout.addWidget(self.camera_title)
         camera_layout.addWidget(self.camera_view, 1)
 
         map_panel = QtWidgets.QWidget()
@@ -849,6 +869,7 @@ class DashboardWindow(QtWidgets.QMainWindow):
             self.map_status.setText(self.minimap.camera_map_summary())
 
         if state is None:
+            self.camera_title.setText("Camera view  ·  waiting for detector state")
             self.status.setText(
                 "Waiting for camera snapshot...  (./scripts/camera-pipeline.sh start)")
             self.status.setStyleSheet("color: #ff8f8f;")
@@ -856,6 +877,10 @@ class DashboardWindow(QtWidgets.QMainWindow):
         timestamp_ms = float(state.get("timestamp_ms", 0) or 0)
         age = max(0.0, now - timestamp_ms / 1000.0) if timestamp_ms > 0 else 999.0
         camera_targets = state.get("targets", []) or []
+        image_scale = state.get("car_image_scale")
+        scale_label = (f"{float(image_scale):.2f}x" if image_scale is not None else "unknown")
+        self.camera_title.setText(
+            f"Camera view  ·  YOLO + ByteTrack + PnP  ·  infer {scale_label} (preview is original frame)")
         valid_fusion = [target for target in fusion_targets if bool(getattr(target, "valid", False))]
         stale = age > 1.0
         color = "#ff8f8f" if stale else "#9fe6a0"

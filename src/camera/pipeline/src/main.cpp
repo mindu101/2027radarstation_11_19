@@ -389,7 +389,7 @@ int main(int argc, char** argv) {
             std::cerr << "警告：相机位于投影平面或其下方，请核对当前地图外参和 projection_height_m." << std::endl;
         }
     }
-    DashboardPublisher dashboard(output_directory, "camera", field_width, field_height);
+    DashboardPublisher dashboard(output_directory, "camera", field_width, field_height, car_image_scale);
     rm::inferer::threads = threads > 0 ? static_cast<size_t>(threads)
                                        : std::thread::hardware_concurrency();
     rm::inferer::timeout = std::chrono::milliseconds(wait_timeout_ms);
@@ -474,10 +474,13 @@ int main(int argc, char** argv) {
                 last_observation_timestamp_ms = inferer.result_timestamp_ms();
                 last_result = now;
             }
+            // 异步推理的框对应队列中出队的旧帧。必须把框画回这张原始帧，
+            // 不能叠到本轮刚采集的 image 上，否则相机/目标运动时会出现位置偏移。
+            const cv::Mat& result_image = inferer.result_image();
+            const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
+            write_result(result_image, result, pose, projection_height, projection_point, dashboard,
+                         static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms);
         }
-        const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
-        write_result(image, result, pose, projection_height, projection_point, dashboard,
-                     static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms);
         std::cerr << "Cycle: " << frame_delta.count() << "ms" << std::endl;
     }
     if (camera_handle) camera_handle->stop();

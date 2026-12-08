@@ -30,7 +30,7 @@ calibration:
 models:
    car_profile: "ega"           # ega（需本机引擎）| tdt | legacy
    armor_profile: "ega"         # ega（颜色检测 + 编号分类）| legacy
-   car_image_scale: 0.5          # 车辆检测输入内容缩放；0.5=缩至一半后居中补黑边，1.0=原图
+   car_image_scale: 0.2          # 车辆检测输入内容缩放；0.2=缩至两成后居中补114灰边，1.0=原图
    directory: "src/camera/pipeline/models"
    car: "car.onnx"
    armor: "armor.onnx"

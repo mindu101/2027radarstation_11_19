@@ -60,6 +60,7 @@ namespace rm
         trtyolo::DetectRes infer(const cv::Mat& img, int64_t timestamp_ms = 0);
         bool result_ready() const { return result_ready_; }
         int64_t result_timestamp_ms() const { return result_timestamp_ms_; }
+        const cv::Mat& result_image() const { return track_image; }
         std::pair<const std::vector<STrack>, const std::map<int, std::pair<uint8_t, float>>> track(const trtyolo::DetectRes& inferred, std::chrono::milliseconds delay);
     };
 }

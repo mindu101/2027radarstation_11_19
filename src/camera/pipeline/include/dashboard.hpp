@@ -24,7 +24,7 @@ struct DashboardTarget {
 class DashboardPublisher {
 public:
     DashboardPublisher(std::string output_directory, std::string source_name,
-                       float field_width, float field_height);
+                       float field_width, float field_height, float car_image_scale = 1.0f);
     void publish(const cv::Mat& frame, const std::vector<DashboardTarget>& targets,
                  unsigned int latency_ms, bool calibrated,
                  int64_t observation_timestamp_ms);
@@ -34,6 +34,7 @@ private:
     std::string source_;
     float field_width_;
     float field_height_;
+    float car_image_scale_;
     uint64_t sequence_ = 0;
     std::chrono::steady_clock::time_point last_publish_{};
     bool warned_ = false;

@@ -15,9 +15,9 @@
 #include <opencv2/imgproc.hpp>
 
 DashboardPublisher::DashboardPublisher(std::string output_directory, std::string source_name,
-                                       float field_width, float field_height)
+                                       float field_width, float field_height, float car_image_scale)
     : directory_(std::move(output_directory)), source_(std::move(source_name)),
-      field_width_(field_width), field_height_(field_height) {
+      field_width_(field_width), field_height_(field_height), car_image_scale_(car_image_scale) {
     std::filesystem::create_directories(directory_);
 }
 
@@ -62,6 +62,7 @@ void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<Dashboa
              << ",\"source\":\"" << source_ << "\",\"width\":" << frame.cols
              << ",\"height\":" << frame.rows << ",\"field_width\":" << field_width_
              << ",\"field_height\":" << field_height_ << ",\"latency_ms\":" << latency_ms
+             << ",\"car_image_scale\":" << car_image_scale_
              << ",\"calibrated\":" << (calibrated ? "true" : "false") << ",\"targets\":[";
         bool first = true;
         for (const auto& target : targets) {
