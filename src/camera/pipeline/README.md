@@ -42,6 +42,35 @@ export ET3_TENSORRT_LIBRARY_NVINFER_PLUGIN=/path/to/libnvinfer_plugin.so
 export ET3_TENSORRT_LIBRARY_NVONNXPARSER=/path/to/libnvonnxparser.so
 ```
 
+## 车辆与装甲板模型切换
+
+默认 `models.car_profile: "ega"` 使用 EGA 的 `weights/car/best.onnx` 做全图车辆检测。
+不换 ByteTrack、坐标反投影或 ROS 桥。原图保留用于后续裁剪和坐标计算，
+仅将全图检测输入等比例缩放并补边到 1280×1280。设为 `"tdt"` 可选 T-DT 的 `RM2025.onnx`，
+设为 `"legacy"` 可切回旧车辆模型。缺少 EGA 引擎会报错，不会自动换成其他模型；
+缺少 T-DT 引擎时仍沿用旧模型。
+
+在目标机器上用安装了 `onnx` 和 TensorRT Python 模块的解释器生成引擎（本机可用 `cud128` 环境）：
+
+```bash
+python scripts/prepare-tdt-car-model.py /path/to/EGA_Radar_Algorithm/Main_ws/weights/car/best.onnx --profile ega
+python scripts/prepare-tdt-car-model.py /path/to/T-DT_Radar/model/ONNX/RM2025.onnx
+```
+
+脚本将单类车辆模型的原始输出转换成现有 TensorRT 检测接口。生成的 ONNX 和引擎保存在
+`src/camera/pipeline/models/`，不进 Git；更换 GPU 或 TensorRT 版本时，应在目标机器上重建。
+
+`models.armor_profile: "ega"` 独立启用 EGA 装甲板识别：从原尺寸的车辆 ROI 检测装甲板及
+颜色（192×192），再裁剪装甲板用 MobileNetV2 分类（64×64）。蓝、红方的 1–4 和哨兵
+（S → 7）转换到现有 ET3 类别 ID；灰板和前哨站不作为红蓝身份输出。没有合格分类时仍可输出车框。
+设为 `"legacy"` 可单独切回旧装甲板模型。默认配置所需的两个装甲板引擎须提前在本机生成：
+
+```bash
+python scripts/prepare-ega-armor-model.py /path/to/EGA_Radar_Algorithm/Main_ws/weights
+```
+
+此脚本另需 PyTorch 和 torchvision；运行时仍只使用现有 C++/TensorRT，不需要 Python 模型进程。
+
 ## ROS2 图像输入
 
 `camera.source` 选择图像源：
@@ -80,6 +109,11 @@ p_camera = R * p_map + t
 ```
 
 ## state.json
+
+车辆全图检测可通过 `models.car_image_scale` 调整原图内容在检测输入中的大小，取值范围为 `(0, 1]`。
+例如 `0.5` 会把原图缩到一半并居中放在同尺寸黑画布中，让近距离车辆在模型输入中显得更小；
+`1.0` 则保持原图。检测框会从补边画布坐标还原到原图坐标，再交给跟踪、原图装甲板裁剪和标定位置解算，
+因此这些下游步骤仍使用原始图像尺度。此设置只影响车辆检测，不改变模型引擎输入尺寸。
 
 `output.directory`（默认 `.logs/camera`）下原子写入：
 

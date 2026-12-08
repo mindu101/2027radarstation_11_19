@@ -6,6 +6,7 @@
 #include <tuple>
 #include <utility>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <vector>
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <map>
 #include <filesystem>
 #include "opencv2/core.hpp"
+#include "opencv2/imgproc.hpp"
 #include "infer/trtyolo.hpp"
 #include "BYTETracker.h"
 #include "STrack.h"
@@ -57,8 +59,9 @@ namespace rm
         }
         return -1; //Normal
     }
-    inferer::inferer(const char* car_engine, bool car_BGR, const std::tuple<int,int,float>& image_arg, const char* armor_engine, bool armor_BGR)
+    inferer::inferer(const char* car_engine, bool car_BGR, const std::tuple<int,int,float>& image_arg, const char* armor_engine, bool armor_BGR, const char* armor_digit_engine, float car_image_scale)
     {
+        car_image_scale_ = car_image_scale;
         if(car_engine&&car_engine[0])
         {
             trtyolo::InferOption car_option;
@@ -83,6 +86,13 @@ namespace rm
             if(armor_BGR)
                 armor_option.enableSwapRB();
             armor_model=std::make_unique<trtyolo::DetectModel>(armor_engine, armor_option);
+            if (armor_digit_engine) {
+                trtyolo::InferOption digit_option;
+                if (armor_BGR) digit_option.enableSwapRB();
+                digit_option.setInputDimensions(64, 64);
+                digit_option.setNormalizeParams({0.485f, 0.456f, 0.406f}, {0.229f, 0.224f, 0.225f});
+                armor_digit_model = std::make_unique<trtyolo::ClassifyModel>(armor_digit_engine, digit_option);
+            }
         }
     }
     void inferer::deduplicate(std::map<int,std::pair<uint8_t,float>>& tracking, const std::vector<trtyolo::DetectRes>& results, const std::vector<int>& labels, float fps)
@@ -144,21 +154,93 @@ namespace rm
                 tracking[ids[it->second.first]]=std::make_pair(it->first,it->second.second);
         }
     }
+    void inferer::classify_ega_armor(const std::vector<cv::Mat>& cars, std::vector<trtyolo::DetectRes>& detections)
+    {
+        struct Candidate { size_t car; size_t box; };
+        std::vector<Candidate> candidates;
+        std::vector<cv::Mat> patches;
+        for (size_t i = 0; i < cars.size(); ++i) {
+            const auto& car = cars[i];
+            const auto& result = detections[i];
+            for (size_t j = 0; j < result.boxes.size(); ++j) {
+                // 灰板不代表红或蓝；现有桥无法从灰板单独确定阵营。
+                if (result.classes[j] != 1 && result.classes[j] != 2) continue;
+                const auto& box = result.boxes[j];
+                if (!std::isfinite(box.left) || !std::isfinite(box.right) ||
+                    !std::isfinite(box.top) || !std::isfinite(box.bottom)) continue;
+                const int left = static_cast<int>(std::clamp(box.left, 0.0f, static_cast<float>(car.cols)));
+                const int right = static_cast<int>(std::clamp(box.right, 0.0f, static_cast<float>(car.cols)));
+                const int top = static_cast<int>(std::clamp(box.top, 0.0f, static_cast<float>(car.rows)));
+                const int bottom = static_cast<int>(std::clamp(box.bottom, 0.0f, static_cast<float>(car.rows)));
+                if (right <= left || bottom <= top) continue;
+                const auto roi = car(cv::Rect(left, top, right - left, bottom - top));
+                const int side = std::max(roi.cols, roi.rows);
+                cv::Mat square(side, side, CV_8UC3, cv::Scalar::all(0));
+                roi.copyTo(square(cv::Rect((side - roi.cols) / 2, (side - roi.rows) / 2, roi.cols, roi.rows)));
+                patches.emplace_back();
+                cv::resize(square, patches.back(), cv::Size(64, 64), 0, 0,
+                           side > 64 ? cv::INTER_AREA : cv::INTER_LINEAR);
+                candidates.push_back({i, j});
+            }
+        }
+
+        struct Identity { int id; float confidence; trtyolo::Box box; };
+        std::vector<std::vector<Identity>> identities(cars.size());
+        for (size_t offset = 0; offset < patches.size(); ) {
+            const size_t count = std::min<size_t>(armor_digit_model->batch(), patches.size() - offset);
+            std::vector<trtyolo::Image> inputs;
+            inputs.reserve(count);
+            for (size_t j = offset; j < offset + count; ++j)
+                inputs.emplace_back(patches[j].data, 64, 64);
+            const auto predictions = armor_digit_model->predict(inputs);
+            for (size_t j = 0; j < count; ++j) {
+                const auto& prediction = predictions[j];
+                if (prediction.classes.empty() || !std::isfinite(prediction.scores.front())) continue;
+                const int pattern = prediction.classes.front();
+                // EGA: 1/2/3/4/S/Q. Keep S as sentry (7); drop Q (outpost).
+                if (pattern < 0 || pattern >= 5 || prediction.scores.front() < 0.30f) continue;
+                const auto [car, box] = candidates[offset + j];
+                const auto& result = detections[car];
+                const float score = 0.70f * prediction.scores.front() + 0.30f * result.scores[box];
+                if (!(score >= 0.55f)) continue;
+                // ET3 camera_bridge expects B1..B4/B7 = 0..3/5; R1..R4/R7 = 6..9/11.
+                const int id = (result.classes[box] == 1 ? 6 : 0) + (pattern == 4 ? 5 : pattern);
+                identities[car].push_back({id, score, result.boxes[box]});
+            }
+            offset += count;
+        }
+        for (size_t i = 0; i < detections.size(); ++i) {
+            auto& labels = identities[i];
+            std::stable_sort(labels.begin(), labels.end(),
+                             [](const Identity& a, const Identity& b) { return a.confidence > b.confidence; });
+            trtyolo::DetectRes result{};
+            for (const auto& label : labels) {
+                if (std::find(result.classes.begin(), result.classes.end(), label.id) != result.classes.end()) continue;
+                result.classes.push_back(label.id);
+                result.scores.push_back(label.confidence);
+                result.boxes.push_back(label.box);
+            }
+            result.num = result.classes.size();
+            detections[i] = std::move(result);
+        }
+    }
+
     std::map<int, std::pair<uint8_t,float>> inferer::armor_infer(const std::vector<cv::Mat>& cars, const std::vector<int>& ids, float fps)
     {
         std::map<int,std::pair<uint8_t,float>> tracking=track_labels;
         std::vector<trtyolo::DetectRes> inferred;
         inferred.reserve(cars.size());
-        for(auto it=cars.begin();it<cars.end();it+=armor_model->batch())
-        {
-            std::vector<trtyolo::Image> imgs; //For inference
-            auto end=std::min(it+armor_model->batch(),cars.end());
-            imgs.reserve(end-it);
-            for(auto i=it;i!=end;++i)
-                imgs.emplace_back(i->data,i->cols,i->rows); //Convert to yolo-trt format
-            std::vector<trtyolo::DetectRes>&& tmp=armor_model->predict(imgs);
-            std::move(tmp.begin(),tmp.end(),std::back_inserter(inferred));
+        for (size_t offset = 0; offset < cars.size(); ) {
+            const size_t count = std::min<size_t>(armor_model->batch(), cars.size() - offset);
+            std::vector<trtyolo::Image> imgs;
+            imgs.reserve(count);
+            for (size_t j = offset; j < offset + count; ++j)
+                imgs.emplace_back(cars[j].data, cars[j].cols, cars[j].rows);
+            auto batch = armor_model->predict(imgs);
+            std::move(batch.begin(), batch.end(), std::back_inserter(inferred));
+            offset += count;
         }
+        if (armor_digit_model) classify_ega_armor(cars, inferred);
         deduplicate(tracking,inferred,ids,fps);
         return tracking;
     }
@@ -228,9 +310,45 @@ namespace rm
                     timestamp_ms > 0 ? timestamp_ms
                                      : std::chrono::duration_cast<std::chrono::milliseconds>(
                                            std::chrono::system_clock::now().time_since_epoch()).count();
-                thread_images.push_back(img);           // Mat 浅拷贝，数据由引用计数保持
+                thread_images.push_back(img);           // 装甲板裁剪和后续坐标均使用原图
                 thread_timestamps_ms.push_back(frame_timestamp_ms);
-                thread_pool.push_back(std::async([](cv::Mat img, trtyolo::DetectModel& car_model)->trtyolo::DetectRes{return car_model.predict(trtyolo::Image(img.data,img.cols,img.rows));},img,std::ref(**car_it)));
+                cv::Mat inference_image = img;
+                int pad_x = 0;
+                int pad_y = 0;
+                if (car_image_scale_ < 1.0f) {
+                    const int resized_width = std::max(1, static_cast<int>(std::lround(img.cols * car_image_scale_)));
+                    const int resized_height = std::max(1, static_cast<int>(std::lround(img.rows * car_image_scale_)));
+                    cv::Mat resized;
+                    cv::resize(img, resized, cv::Size(resized_width, resized_height), 0, 0, cv::INTER_AREA);
+                    pad_x = (img.cols - resized_width) / 2;
+                    pad_y = (img.rows - resized_height) / 2;
+                    // 与 trtyolo 自身 letterbox 的默认填充值保持一致。
+                    inference_image = cv::Mat(img.size(), img.type(), cv::Scalar::all(114));
+                    resized.copyTo(inference_image(cv::Rect(pad_x, pad_y, resized_width, resized_height)));
+                }
+                const float scale_x = static_cast<float>(std::max(1, static_cast<int>(std::lround(img.cols * car_image_scale_)))) / img.cols;
+                const float scale_y = static_cast<float>(std::max(1, static_cast<int>(std::lround(img.rows * car_image_scale_)))) / img.rows;
+                thread_pool.push_back(std::async([pad_x, pad_y, scale_x, scale_y, original_width = img.cols, original_height = img.rows](cv::Mat input, trtyolo::DetectModel& model)->trtyolo::DetectRes {
+                    auto result = model.predict(trtyolo::Image(input.data, input.cols, input.rows));
+                    if (scale_x < 1.0f || scale_y < 1.0f) {
+                        for (auto& box : result.boxes) {
+                            box.left = std::clamp((box.left - pad_x) / scale_x, 0.0f, static_cast<float>(original_width));
+                            box.right = std::clamp((box.right - pad_x) / scale_x, 0.0f, static_cast<float>(original_width));
+                            box.top = std::clamp((box.top - pad_y) / scale_y, 0.0f, static_cast<float>(original_height));
+                            box.bottom = std::clamp((box.bottom - pad_y) / scale_y, 0.0f, static_cast<float>(original_height));
+                        }
+                        for (size_t i = result.boxes.size(); i-- > 0; ) {
+                            const auto& box = result.boxes[i];
+                            if (box.right <= box.left || box.bottom <= box.top) {
+                                result.boxes.erase(result.boxes.begin() + i);
+                                if (i < result.classes.size()) result.classes.erase(result.classes.begin() + i);
+                                if (i < result.scores.size()) result.scores.erase(result.scores.begin() + i);
+                            }
+                        }
+                        result.num = static_cast<int>(result.boxes.size());
+                    }
+                    return result;
+                }, inference_image, std::ref(**car_it)));
                 ++car_it;
                 if(car_it==car_model_pool.end())
                     car_it=car_model_pool.begin();

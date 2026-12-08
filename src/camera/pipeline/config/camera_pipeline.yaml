@@ -26,8 +26,11 @@ camera:
 calibration:
    profile: "src/camera/calibration/data/laboratory.yaml"
 
-# YOLO 模型；默认直接使用 radar_station 已训练好的模型。
+# 车辆模型和装甲板模型可独立切换；对下游的类别映射不变。
 models:
+   car_profile: "ega"           # ega（需本机引擎）| tdt | legacy
+   armor_profile: "ega"         # ega（颜色检测 + 编号分类）| legacy
+   car_image_scale: 0.5          # 车辆检测输入内容缩放；0.5=缩至一半后居中补黑边，1.0=原图
    directory: "src/camera/pipeline/models"
    car: "car.onnx"
    armor: "armor.onnx"

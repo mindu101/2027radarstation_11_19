@@ -39,6 +39,9 @@ namespace rm
         std::vector<std::unique_ptr<trtyolo::DetectModel>>::iterator car_it;
         std::unique_ptr<trtyolo::DetectModel> car_model;
         std::unique_ptr<trtyolo::DetectModel> armor_model;
+        std::unique_ptr<trtyolo::ClassifyModel> armor_digit_model;
+        float car_image_scale_ = 1.0f;
+        void classify_ega_armor(const std::vector<cv::Mat>& cars, std::vector<trtyolo::DetectRes>& detections);
         std::unique_ptr<BYTETracker> tracker;
 
         std::map<int, std::pair<uint8_t,float>> armor_infer(const std::vector<cv::Mat>& armors, const std::vector<int>& ids, float fps);
@@ -48,7 +51,7 @@ namespace rm
         static std::chrono::milliseconds timeout;
         std::vector<STrack> tracked;
         std::map<int,std::pair<uint8_t,float>> track_labels;
-        inferer(const char* car_engine=0, bool car_BGR=true, const std::tuple<int,int,float>& image_arg=std::make_tuple(0, 0, 0), const char* armor_engine=0, bool armor_BGR=true);
+        inferer(const char* car_engine=0, bool car_BGR=true, const std::tuple<int,int,float>& image_arg=std::make_tuple(0, 0, 0), const char* armor_engine=0, bool armor_BGR=true, const char* armor_digit_engine=nullptr, float car_image_scale=1.0f);
         inferer(const inferer&)=delete; //Prevents pointer problems
         inferer& operator=(const inferer&)=delete;
         inferer(inferer&&)=default;

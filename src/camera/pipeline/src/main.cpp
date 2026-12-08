@@ -3,6 +3,7 @@
 // JSON 快照，供容器内的 ROS 桥节点读取。
 #include <csignal>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 #include <memory>
@@ -195,8 +196,19 @@ int main(int argc, char** argv) {
     const int armor_batch = read_optional<int>(model_settings, "armor_batch", -6);
     const int tensor_width = read_optional<int>(model_settings, "tensor_width", 640);
     const int tensor_height = read_optional<int>(model_settings, "tensor_height", 640);
+    const float car_image_scale = read_optional<float>(model_settings, "car_image_scale", 1.0f);
+    if (!std::isfinite(car_image_scale) || car_image_scale <= 0.0f || car_image_scale > 1.0f) {
+        std::cerr << "models.car_image_scale 必须大于 0 且小于等于 1." << std::endl;
+        return 1;
+    }
     const int threads = read_optional<int>(model_settings, "threads", 4);
     const int builder_flags = read_optional<int>(model_settings, "builder_flags", 1033);
+
+    const auto armor_profile = read_optional<std::string>(model_settings, "armor_profile", "legacy");
+    if (armor_profile != "legacy" && armor_profile != "ega") {
+        std::cerr << "models.armor_profile 只能是 legacy 或 ega." << std::endl;
+        return 1;
+    }
 
     auto model_path = [&](const std::string& name) {
         return model_directory.empty() ? name : (model_directory + "/" + name);
@@ -210,7 +222,7 @@ int main(int argc, char** argv) {
                                        ".engine", tensor_width, tensor_height, armor_batch};
         std::bitset<8> mode;
         mode[MODE_USE_CAR] = use_car;
-        mode[MODE_USE_ARMOR] = use_armor && use_car;
+        mode[MODE_USE_ARMOR] = use_armor && use_car && armor_profile == "legacy";
         std::string built_car;
         std::string built_armor;
         if (conversion.save_ext != nullptr) {
@@ -220,6 +232,42 @@ int main(int argc, char** argv) {
             if (!built_armor.empty()) armor_engine = built_armor;
             if (status >= 0) return status;
         }
+    }
+
+    // 车辆和装甲板阶段分别选用模型；各引擎保留自己的输入尺寸。
+    const auto car_profile = read_optional<std::string>(model_settings, "car_profile", "legacy");
+    if (car_profile != "legacy" && car_profile != "tdt" && car_profile != "ega") {
+        std::cerr << "models.car_profile 只能是 legacy、tdt 或 ega." << std::endl;
+        return 1;
+    }
+    if (use_car && car_profile != "legacy") {
+        const auto selected_engine = model_path(car_profile + "_car.engine");
+        if (file_readable(selected_engine.c_str())) {
+            car_engine = selected_engine;
+            std::cerr << "车辆检测模型: " << (car_profile == "ega" ? "EGA" : "T-DT")
+                      << " (1280x1280) " << car_engine << std::endl;
+        } else if (car_profile == "ega") {
+            std::cerr << "未找到 " << selected_engine
+                      << "；请生成 EGA 引擎或显式切换 models.car_profile." << std::endl;
+            return 1;
+        } else {
+            std::cerr << "未找到 " << selected_engine
+                      << "，使用旧车辆模型；可运行 scripts/prepare-tdt-car-model.py 生成." << std::endl;
+        }
+    }
+    std::cerr << "车辆检测画面缩放: " << car_image_scale
+              << "（居中补边；检测框会映射回原图坐标）" << std::endl;
+
+    std::string armor_digit_engine;
+    if (use_car && use_armor && armor_profile == "ega") {
+        armor_engine = model_path("ega_armor.engine");
+        armor_digit_engine = model_path("ega_digit.engine");
+        if (!file_readable(armor_engine.c_str()) || !file_readable(armor_digit_engine.c_str())) {
+            std::cerr << "缺少 EGA 装甲板检测或数字识别引擎；请运行 scripts/prepare-ega-armor-model.py"
+                      << "，或显式切换 models.armor_profile." << std::endl;
+            return 1;
+        }
+        std::cerr << "装甲板识别模型: EGA (192x192 + MobileNetV2 64x64)" << std::endl;
     }
 
     std::string output_directory;
@@ -348,7 +396,8 @@ int main(int argc, char** argv) {
     const std::tuple<int, int, float> image_arg(width, height,
                                                  read_optional<double>(camera_settings, "frame_rate_hz", 30.0));
     rm::inferer inferer(use_car ? car_engine.c_str() : nullptr, true, image_arg,
-                        use_armor ? armor_engine.c_str() : nullptr, true);
+                        use_armor ? armor_engine.c_str() : nullptr, true,
+                        armor_digit_engine.empty() ? nullptr : armor_digit_engine.c_str(), car_image_scale);
 
     if (signal(SIGINT, handle_exit) == SIG_ERR || signal(SIGTERM, handle_exit) == SIG_ERR) {
         std::cerr << "信号注册失败." << std::endl;
