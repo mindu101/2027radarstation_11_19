@@ -99,6 +99,7 @@ public:
     FusionNode(ros::NodeHandle& node_handle, ros::NodeHandle& private_handle);
 
 private:
+    ros::SteadyTime last_report_;
     void load_parameters(const ros::NodeHandle& private_handle);
     void lidar_callback(const et3_radar_msgs::TargetStateArray::ConstPtr& message);
     void camera_callback(const et3_vision_interface::CameraObservationArray::ConstPtr& message);

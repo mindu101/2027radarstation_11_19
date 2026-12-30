@@ -17,6 +17,7 @@ class Cluster {
   ros::Publisher detection_publishers_[2], marker_publishers_[2];
   std::string map_frame_;
   ros::Time previous_cloud_stamps_[2];
+  ros::SteadyTime last_report_[2];
   double cluster_tolerances_[2], marker_lifetimes_[2], minimum_bottom_height_,
       maximum_bottom_height_;
   int minimum_cluster_points_[2], maximum_cluster_points_;
@@ -28,6 +29,7 @@ class Cluster {
                            previous_cloud_stamps_[source]))
       return;
     try {
+      const auto started = ros::SteadyTime::now();
       auto cloud = et3::decodePointCloud(window->cloud);
       const bool has_point_stamps = !window->point_stamps.empty();
       if (has_point_stamps) {
@@ -138,6 +140,14 @@ class Cluster {
         marker_array.markers.push_back(box);
       }
       // 即使无候选也发布空数组；跟踪器才知道这一来源确实发生了漏检。
+      const auto finished = ros::SteadyTime::now();
+      // 两个窗口各自限频，避免高频回调遮住低频聚类结果。
+      if ((finished - last_report_[source]).toSec() >= 1.0) {
+        last_report_[source] = finished;
+        ROS_INFO("[CLUSTER/%s] points=%zu clusters=%zu detections=%zu process=%.2f ms",
+                 is_high_frequency ? "high" : "low", cloud->size(), clusters.size(),
+                 output.detections.size(), (finished - started).toSec() * 1000);
+      }
       detection_publishers_[source].publish(output);
       marker_publishers_[source].publish(marker_array);
       ROS_DEBUG("%s: %zu points -> %zu detections",

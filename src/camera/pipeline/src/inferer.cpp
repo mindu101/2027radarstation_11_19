@@ -283,7 +283,9 @@ namespace rm
         result_ready_ = false;
         if(thread_pool.size()>0&&(timeout==std::chrono::milliseconds(0)&&thread_pool.size()==threads||thread_pool.front().wait_for(timeout)!=std::future_status::timeout)) //Get a inferred result if available
         {
-            inferred=thread_pool.front().get();
+            auto prediction = thread_pool.front().get();
+            inferred = std::move(prediction.detections);
+            predict_ms_ = prediction.predict_ms;
             thread_pool.pop_front();
             // 结果、输入图和采集时间必须同步出队；装甲板裁剪要用产生该车框的那一帧，
             // 不能用刚抓到的下一帧，否则车辆移动或推理积压时会裁到错误位置。
@@ -328,8 +330,11 @@ namespace rm
                 }
                 const float scale_x = static_cast<float>(std::max(1, static_cast<int>(std::lround(img.cols * car_image_scale_)))) / img.cols;
                 const float scale_y = static_cast<float>(std::max(1, static_cast<int>(std::lround(img.rows * car_image_scale_)))) / img.rows;
-                thread_pool.push_back(std::async([pad_x, pad_y, scale_x, scale_y, original_width = img.cols, original_height = img.rows](cv::Mat input, trtyolo::DetectModel& model)->trtyolo::DetectRes {
+                thread_pool.push_back(std::async([pad_x, pad_y, scale_x, scale_y, original_width = img.cols, original_height = img.rows](cv::Mat input, trtyolo::DetectModel& model)->Prediction {
+                    const auto started = std::chrono::steady_clock::now();
                     auto result = model.predict(trtyolo::Image(input.data, input.cols, input.rows));
+                    const double predict_ms = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - started).count();
                     if (scale_x < 1.0f || scale_y < 1.0f) {
                         for (auto& box : result.boxes) {
                             box.left = std::clamp((box.left - pad_x) / scale_x, 0.0f, static_cast<float>(original_width));
@@ -347,16 +352,15 @@ namespace rm
                         }
                         result.num = static_cast<int>(result.boxes.size());
                     }
-                    return result;
+                    return {std::move(result), predict_ms};
                 }, inference_image, std::ref(**car_it)));
                 ++car_it;
                 if(car_it==car_model_pool.end())
                     car_it=car_model_pool.begin();
             }
             else
-                std::cerr<<"Warning: Dropped a new frame due to full thread pool"<<std::endl;
+                ++dropped_;
         }
-        std::cerr<<"Threads (Using/Pool/Max): "<<thread_pool.size()<<'/'<<car_model_pool.size()<<'/'<<threads<<std::endl;
         return inferred;
     }
 }

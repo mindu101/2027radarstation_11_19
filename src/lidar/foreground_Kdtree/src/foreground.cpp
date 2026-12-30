@@ -220,7 +220,11 @@ class Foreground
     try
     {
       const auto input_cloud = et3::decodePointCloud(*message);
+      const auto started = ros::SteadyTime::now();
       const auto foreground_cloud = extractForeground(*input_cloud);
+      const double elapsed_ms = (ros::SteadyTime::now() - started).toSec() * 1000;
+      ROS_INFO_THROTTLE(1.0, "[LiDAR] valid=%zu foreground=%zu filter=%.2f ms",
+                        input_cloud->size(), foreground_cloud->size(), elapsed_ms);
       et3_radar_msgs::CloudWindow single_frame_window;
       single_frame_window.cloud =
           et3::encodePointCloud(*foreground_cloud, header);

@@ -89,7 +89,8 @@ void write_result(const cv::Mat& image,
                   const std::string& projection_point,
                   DashboardPublisher& dashboard,
                   unsigned int latency_ms,
-                  int64_t observation_timestamp_ms) {
+                  int64_t observation_timestamp_ms, VisionMetrics metrics) {
+    const auto projection_started = std::chrono::steady_clock::now();
     std::vector<DashboardTarget> targets;
     targets.reserve(result.first.size());
     for (const auto& track : result.first) {
@@ -120,7 +121,9 @@ void write_result(const cv::Mat& image,
         }
         targets.push_back(target);
     }
-    dashboard.publish(image, targets, latency_ms, pose.valid, observation_timestamp_ms);
+    metrics.projection_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - projection_started).count();
+    dashboard.publish(image, targets, latency_ms, pose.valid, observation_timestamp_ms, metrics);
 }
 
 void apply_camera_settings(camera::camera& cam, const cv::FileNode& settings) {
@@ -423,6 +426,18 @@ int main(int argc, char** argv) {
                            : bayer_conversion == "BayerGB" ? cv::COLOR_BayerGR2BGR
                                                             : cv::COLOR_BayerRG2BGR;
     bool first_frame_pending = !first_image.empty();
+    auto timeout_report = previous_frame;
+    unsigned timeouts = 0;
+    const auto report_timeout = [&]() {
+        ++timeouts;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - timeout_report >= std::chrono::seconds(1)) {
+            std::cerr << "[VISION] " << (use_ros2 ? "ROS2 图像" : "相机取帧")
+                      << "超时 × " << timeouts << std::endl;
+            timeouts = 0;
+            timeout_report = now;
+        }
+    };
     while (running) {
         cv::Mat image;
         if (first_frame_pending) {
@@ -434,7 +449,7 @@ int main(int argc, char** argv) {
 #ifdef ET3_HAVE_ROS2
             int64_t image_timestamp_ms = 0;
             if (!ros2_source->wait(image, image_timestamp_ms, ros2_wait_timeout_ms)) {
-                std::cerr << "ROS2 图像超时." << std::endl;
+                report_timeout();
                 continue;
             }
 #else
@@ -444,7 +459,7 @@ int main(int argc, char** argv) {
         } else {
             const auto [raw, timestamp] = grabMatTime(*camera_handle, wait_timeout_ms);
             if (raw.empty()) {
-                std::cerr << "相机取帧超时." << std::endl;
+                report_timeout();
                 continue;
             }
             cv::cvtColor(raw, image, bayer_code);
@@ -469,7 +484,10 @@ int main(int argc, char** argv) {
         const trtyolo::DetectRes inferred = inferer.infer(image, frame_timestamp_ms);
         if (inferer.result_ready()) {
             // 空结果也要交给跟踪器处理漏检；只有真正拿到目标时才推进观测时间。
+            const auto tracking_started = std::chrono::steady_clock::now();
             result = inferer.track(inferred, frame_delta);
+            const double tracking_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - tracking_started).count();
             if (inferred.num > 0) {
                 last_observation_timestamp_ms = inferer.result_timestamp_ms();
                 last_result = now;
@@ -479,9 +497,9 @@ int main(int argc, char** argv) {
             const cv::Mat& result_image = inferer.result_image();
             const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
             write_result(result_image, result, pose, projection_height, projection_point, dashboard,
-                         static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms);
+                         static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms,
+                         {inferer.predict_ms(), tracking_ms, 0, static_cast<int>(inferred.num), inferer.dropped()});
         }
-        std::cerr << "Cycle: " << frame_delta.count() << "ms" << std::endl;
     }
     if (camera_handle) camera_handle->stop();
 #ifdef ET3_HAVE_ROS2

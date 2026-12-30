@@ -29,7 +29,14 @@ namespace rm
     int convert_to_trt(const struct model_config& config, size_t threads, std::bitset<8>& mode, std::string& car_engine_name, std::string& armor_engine_name);
     class inferer
     {
-        std::deque<std::future<trtyolo::DetectRes>> thread_pool;
+        // 耗时随对应的异步结果返回，不把提交下一帧的等待计入模型耗时。
+        struct Prediction {
+            trtyolo::DetectRes detections;
+            double predict_ms;
+        };
+        std::deque<std::future<Prediction>> thread_pool;
+        double predict_ms_ = 0;
+        uint64_t dropped_ = 0;
         std::deque<cv::Mat> thread_images;              // 与 thread_pool 一一对应的输入图
         std::deque<int64_t> thread_timestamps_ms;       // 与 thread_pool 一一对应的采集时间
         cv::Mat track_image;                            // 当前结果对应的输入图，用于装甲板裁剪
@@ -58,6 +65,8 @@ namespace rm
         inferer& operator=(inferer&&)=default;
         // timestamp_ms 是输入帧的采集时间；0 表示使用当前系统时间。
         trtyolo::DetectRes infer(const cv::Mat& img, int64_t timestamp_ms = 0);
+        double predict_ms() const { return predict_ms_; }
+        uint64_t dropped() const { return dropped_; }
         bool result_ready() const { return result_ready_; }
         int64_t result_timestamp_ms() const { return result_timestamp_ms_; }
         const cv::Mat& result_image() const { return track_image; }

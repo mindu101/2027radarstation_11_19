@@ -10,6 +10,8 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <iomanip>
+#include <sstream>
 #include <limits>
 #include <map>
 
@@ -417,6 +419,7 @@ void FusionNode::publish_markers(const et3_vision_interface::FusionTargetArray& 
 
 void FusionNode::publish_timer_callback(const ros::TimerEvent&) {
     const ros::Time now = ros::Time::now();
+    const auto started = ros::SteadyTime::now();
     const double now_seconds = now.toSec();
     et3_vision_interface::FusionTargetArray result;
     result.header.stamp = now;
@@ -498,7 +501,24 @@ void FusionNode::publish_timer_callback(const ros::TimerEvent&) {
         }
         result.targets.push_back(output);
     }
+    const auto finished = ros::SteadyTime::now();
     fusion_publisher_.publish(result);
+    if ((finished - last_report_).toSec() >= 1.0) {
+        last_report_ = finished;
+        static const char* sources[] = {"none", "radio", "cam+lidar", "camera", "lidar"};
+        std::ostringstream details;
+        details << std::fixed << std::setprecision(2);
+        int valid = 0;
+        for (const auto& target : result.targets) {
+            if (!target.valid) continue;
+            ++valid;
+            details << "  #" << int(target.target_id) << " " << sources[target.source]
+                    << " (" << target.x_m << ", " << target.y_m << ") m"
+                    << " age=" << target.observation_age_seconds * 1000 << " ms";
+        }
+        ROS_INFO("[FUSION] valid=%d/12 estimate=%.3f ms%s", valid,
+                 (finished - started).toSec() * 1000, details.str().c_str());
+    }
     publish_markers(result, now);
 }
 

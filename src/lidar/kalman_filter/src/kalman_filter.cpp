@@ -333,7 +333,12 @@ class Tracker {
       if (buffered_seconds < reorder_delay_) {
         break;
       }
+      const auto started = ros::SteadyTime::now();
       process(next.observations);
+      const double elapsed_ms = (ros::SteadyTime::now() - started).toSec() * 1000;
+      ROS_INFO_THROTTLE(1.0, "[TRACK] detections=%zu tracks=%zu buffer=%.1f ms update=%.3f ms",
+                        next.observations.detections.size(), tracks_.size(),
+                        buffered_seconds * 1000, elapsed_ms);
       pending_observations_.erase(pending_observations_.begin());
     }
 

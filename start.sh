@@ -109,7 +109,7 @@ if [[ " $interface_addresses " != *" $host_cidr "* ||
       " $lidar_route " != *" dev $network_interface "* ||
       " $lidar_route " != *" src $host_ip "* ]]; then
   echo '[网络] 恢复雷达专用网卡地址与直连路由；原网络脚本可能要求输入 sudo 密码。'
-  "$RADAR_ROOT/radar.sh" net-up
+  "$ROOT/scripts/radar-driver.sh" net-up
 fi
 # 先结束旧链路：旧 roslaunch 可能同时拥有 Master，后面必须重新检查驱动注册。
 stop_pipeline
@@ -134,7 +134,7 @@ fi
 echo '[2/4] 检查驱动与真实点云……'
 if [[ -z "$("${DRIVER[@]}" ps --status running -q radar)" ]]; then
   # 沿用原工程已有的网卡/VPN 直连设置流程，必要时由该脚本请求 sudo。
-  "$RADAR_ROOT/radar.sh" up
+  "$ROOT/scripts/radar-driver.sh" up
 fi
 # 容器 healthy 并不保证在当前 Master 注册；旧 Master 重建后须重新启动驱动。
 if ! "${ET3[@]}" exec -T et3 python3 -c '

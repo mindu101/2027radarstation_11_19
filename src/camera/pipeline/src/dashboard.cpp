@@ -23,7 +23,7 @@ DashboardPublisher::DashboardPublisher(std::string output_directory, std::string
 
 void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<DashboardTarget>& targets,
                                  unsigned int latency_ms, bool calibrated,
-                                 int64_t observation_timestamp_ms) {
+                                 int64_t observation_timestamp_ms, const VisionMetrics& metrics) {
     if (frame.empty()) return;
     const auto now = std::chrono::steady_clock::now();
     if (last_publish_.time_since_epoch().count() && now - last_publish_ < std::chrono::milliseconds(80))
@@ -62,6 +62,11 @@ void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<Dashboa
              << ",\"source\":\"" << source_ << "\",\"width\":" << frame.cols
              << ",\"height\":" << frame.rows << ",\"field_width\":" << field_width_
              << ",\"field_height\":" << field_height_ << ",\"latency_ms\":" << latency_ms
+             << ",\"predict_ms\":" << metrics.predict_ms
+             << ",\"track_and_armor_ms\":" << metrics.track_and_armor_ms
+             << ",\"projection_ms\":" << metrics.projection_ms
+             << ",\"detections\":" << metrics.detections
+             << ",\"dropped_total\":" << metrics.dropped
              << ",\"car_image_scale\":" << car_image_scale_
              << ",\"calibrated\":" << (calibrated ? "true" : "false") << ",\"targets\":[";
         bool first = true;
@@ -91,6 +96,23 @@ void DashboardPublisher::publish(const cv::Mat& frame, const std::vector<Dashboa
         }
         std::filesystem::rename(state_tmp, directory_ / "state.json");
         sequence_ = next_sequence;
+        if (now - last_report_ >= std::chrono::seconds(1)) {
+            last_report_ = now;
+            std::ostringstream summary;
+            summary << std::fixed << std::setprecision(2)
+                    << "[VISION] snapshot=" << sequence_ << " " << frame.cols << "x" << frame.rows
+                    << " detections=" << metrics.detections << " tracks=" << targets.size()
+                    << " dropped_total=" << metrics.dropped << " predict=" << metrics.predict_ms
+                    << " ms track+armor=" << metrics.track_and_armor_ms
+                    << " ms projection=" << metrics.projection_ms << " ms";
+            for (const auto& target : targets) {
+                summary << "  #" << target.track_id << " class=" << target.class_id
+                        << " conf=" << target.confidence << " px=" << target.pixel;
+                if (target.has_field_position) summary << " map=" << target.map_position << " m";
+                else summary << " " << target.projection_status;
+            }
+            std::cerr << summary.str() << std::endl;
+        }
         if (sequence_ > 24) {
             std::error_code ignored;
             std::filesystem::remove(directory_ / ("frame-" + std::to_string(sequence_ - 24) + ".jpg"),

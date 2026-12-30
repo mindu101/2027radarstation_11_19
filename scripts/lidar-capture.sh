@@ -145,7 +145,7 @@ start_driver() {
   fi
   echo "[lidar-capture] No cloud; starting the radar driver: $script up"
   echo '[lidar-capture] The driver may ask for sudo to restore the LiDAR network.'
-  if ! ( cd "$RADAR_ROOT" && ./radar.sh up ); then
+  if ! ET3_RADAR_DOCKER="$RADAR_ROOT" "$root/scripts/radar-driver.sh" up; then
     echo '[lidar-capture] Radar driver start failed.' >&2
     echo "  (cd '$RADAR_ROOT' && ./radar.sh up)" >&2
     return 1

@@ -17,7 +17,7 @@ import numpy as np
 import yaml
 from PyQt5 import QtCore, QtGui, QtWidgets
 from lidar_capture import decode_pointcloud, master_reachable, write_pcd
-from camera_dashboard import read_pcd_xyz
+from pcd_io import read_pcd_xyz
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / 'src/lidar/localization/config/et3.yaml'

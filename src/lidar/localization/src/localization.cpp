@@ -275,10 +275,12 @@ class Localization {
     gicp.setMaxCorrespondenceDistance(gicp_max_correspondence_distance_);
     gicp.setMaximumIterations(50);
     pcl::PointCloud<pcl::PointXYZ> aligned;
+    const auto started = ros::SteadyTime::now();
     gicp.align(aligned, gicpInitialGuess());
+    const double align_ms = (ros::SteadyTime::now() - started).toSec() * 1000;
     const double fitness = gicp.getFitnessScore();
-    ROS_INFO_THROTTLE(1.0, "GICP: source %zu / target %zu, fitness %.3f",
-                      source_cloud->size(), gicp_target_cloud_->size(), fitness);
+    ROS_INFO_THROTTLE(1.0, "[GICP] source=%zu map=%zu fitness=%.4f align=%.2f ms",
+                      source_cloud->size(), gicp_target_cloud_->size(), fitness, align_ms);
     publishGicpResult(fitness, false);
     if (!gicp.hasConverged() || !std::isfinite(fitness) ||
         fitness >= gicp_fitness_threshold_) {
