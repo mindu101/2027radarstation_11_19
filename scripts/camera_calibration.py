@@ -303,30 +303,72 @@ def selected_pixels(image, count, max_width, world_points=None):
 
 
 def solve_extrinsic(world_points, image_points, matrix, distortion, planar):
-    """优先使用对共面点稳定的 SQPNP，失败时回退到 IPPE/EPnP。"""
-    methods = [getattr(cv2, 'SOLVEPNP_SQPNP', None)]
-    methods.append(cv2.SOLVEPNP_IPPE if planar else cv2.SOLVEPNP_EPNP)
-    methods.append(cv2.SOLVEPNP_ITERATIVE)
-    last_error = None
+    """从多个 PnP 初值中选择全点重投影 RMS 最小的正深度解。"""
+    world = np.ascontiguousarray(world_points, dtype=np.float64).reshape(-1, 3)
+    pixels = np.ascontiguousarray(image_points, dtype=np.float64).reshape(-1, 2)
+    if (len(world) < 4 or len(world) != len(pixels)
+            or not np.isfinite(world).all() or not np.isfinite(pixels).all()
+            or np.linalg.matrix_rank(pixels - pixels.mean(axis=0)) < 2):
+        raise ValueError('PnP 需要至少四组有效对应点，图像点不能共线')
+    origin = world.mean(axis=0)
+    centered = world - origin
+    if np.linalg.matrix_rank(centered) < 2:
+        raise ValueError('PnP 参考点不能共线')
+
+    # IPPE 的两组解均要检查。显式变换到以标记中心为原点的平面坐标，
+    # 避免把实验室竖墙 (x 为常量) 当作 z=0 的地面。
+    basis = np.eye(3)
+    if planar:
+        basis = np.linalg.svd(centered, full_matrices=False)[2]
+        basis[2] = np.cross(basis[0], basis[1])
+    local = np.ascontiguousarray(centered @ basis.T)
+    methods = [getattr(cv2, 'SOLVEPNP_SQPNP', None),
+               cv2.SOLVEPNP_IPPE if planar else cv2.SOLVEPNP_EPNP,
+               cv2.SOLVEPNP_ITERATIVE]
+    best = None
     for flag in methods:
         if flag is None:
             continue
         try:
-            solved, rotation, translation = cv2.solvePnP(world_points, image_points, matrix,
-                                                        distortion, flags=flag)
-        except cv2.error as error:
-            last_error = error
+            _, rotations, translations, _ = cv2.solvePnPGeneric(
+                local, pixels, matrix, distortion, flags=flag)
+        except cv2.error:
             continue
-        if not solved:
-            continue
-        rotation, translation = cv2.solvePnPRefineLM(
-            world_points, image_points, matrix, distortion, rotation, translation)
-        camera_points = world_points @ cv2.Rodrigues(rotation)[0].T + translation.reshape(1, 3)
-        if np.all(camera_points[:, 2] > 0):
-            return rotation, translation
-    if last_error is not None:
-        raise ValueError(f'外参求解失败：{last_error}')
-    raise ValueError('外参求解失败：所有点都必须位于相机前方')
+        for rvec, tvec in zip(rotations, translations):
+            if not (np.isfinite(rvec).all() and np.isfinite(tvec).all()):
+                continue
+            try:
+                rvec, tvec = cv2.solvePnPRefineLM(
+                    local, pixels, matrix, distortion, rvec, tvec)
+                rotation = cv2.Rodrigues(rvec)[0] @ basis
+                translation = tvec.reshape(3, 1) - rotation @ origin[:, None]
+                if not np.all(world @ rotation[2] + translation[2, 0] > 0):
+                    continue
+                rotation = cv2.Rodrigues(rotation)[0]
+                projected = cv2.projectPoints(world, rotation, translation, matrix, distortion)[0]
+            except cv2.error:
+                continue
+            cost = np.sum((projected.reshape(-1, 2) - pixels) ** 2)
+            if np.isfinite(cost) and (best is None or cost < best[0]):
+                best = cost, rotation, translation
+    if best is None:
+        raise ValueError('外参求解失败：未找到所有参考点均在相机前方的有效解')
+    return best[1], best[2]
+
+
+def suspect_clicks(world, pixels, matrix, distortion, threshold):
+    """参考 EGA 的 RANSAC 做误点诊断。内点解不用于绕过全点验收。"""
+    if len(world) < 6 or not np.isfinite(threshold) or threshold <= 0:
+        return []
+    try:
+        solved, _, _, inliers = cv2.solvePnPRansac(
+            world, pixels, matrix, distortion, iterationsCount=200,
+            reprojectionError=threshold, confidence=0.999, flags=cv2.SOLVEPNP_EPNP)
+    except cv2.error:
+        return []
+    if not solved or inliers is None or len(inliers) < max(5, 0.7 * len(world)):
+        return []
+    return (np.setdiff1d(np.arange(len(world)), inliers.ravel()) + 1).tolist()
 
 
 def calibrate_extrinsics(settings, directory, intrinsics, max_width, profile_path=None):
@@ -367,10 +409,12 @@ def calibrate_extrinsics(settings, directory, intrinsics, max_width, profile_pat
     if not (np.isfinite(error_pixels) and 0 <= error_pixels <= maximum_error
             and np.isfinite(maximum_point_error) and point_errors.max() <= maximum_point_error
             and np.all(camera_points[:, 2] > 0)):
+        suspects = suspect_clicks(world_points, image_points, matrix, distortion, maximum_point_error)
+        hint = f' RANSAC 建议复核第 {suspects} 个点（从 1 开始）。' if suspects else ''
         raise ValueError(
             f'外参未通过检查：RMS {error_pixels:.3f} px，最大单点 {point_errors.max():.3f} px；'
             f'阈值 RMS {maximum_error:.1f} px、单点 {maximum_point_error:.1f} px。'
-            '请检查选点顺序、参考图像分辨率或是否有误点。')
+            '请检查选点顺序、参考图像分辨率或是否有误点。' + hint)
     parameters = {'world_rvec': rotation, 'world_tvec': translation,
                   'transform_direction': 'map_to_camera',
                   'reprojection_error_pixels': error_pixels,

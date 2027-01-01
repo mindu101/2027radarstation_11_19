@@ -104,7 +104,7 @@ p_camera = R * p_map + t
 ```bash
 ./scripts/camera_calibration.py capture      # 海康采图
 ./scripts/camera_calibration.py intrinsics   # 棋盘内参
-./scripts/camera_calibration.py extrinsics   # 参考点外参（EPnP）
+./scripts/camera_calibration.py extrinsics   # 参考点外参（多候选 PnP）
 ./scripts/camera_calibration.py import       # 合并为一键导入文件
 ```
 

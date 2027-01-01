@@ -20,7 +20,24 @@ tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
 
 
+def check_vertical_plane():
+    # 竖墙近正视，带亚像素误差。仅取首个正深度初值时会落在约 6.7 px 的局部极小值。
+    world = np.float64([[3.79, .74, .49], [3.79, .74, .99],
+                        [3.79, .34, .49], [3.79, .34, .99]])
+    matrix = np.float64([[2344.918, 0., 685.596], [0., 2343.473, 569.489], [0., 0., 1.]])
+    distortion = np.float64([-.053858, -.332939, .003428, -.005303, 0.])
+    pixels = np.float64([[548.182, 774.632], [655.937, 463.579],
+                         [782.327, 862.383], [879.032, 560.416]])
+    r, t = tool.solve_extrinsic(world, pixels, matrix, distortion, planar=True)
+    assert np.all(world @ cv2.Rodrigues(r)[0][2] + t[2, 0] > 0)
+    residuals = cv2.projectPoints(world, r, t, matrix, distortion)[0].reshape(-1, 2) - pixels
+    assert np.sqrt(np.mean(np.sum(residuals ** 2, axis=1))) < .3
+    with np.testing.assert_raises(ValueError):
+        tool.solve_extrinsic(world, np.zeros((4, 2)), matrix, distortion, planar=True)
+
+
 def run():
+    check_vertical_plane()
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         config = directory / 'settings.yaml'
@@ -138,6 +155,8 @@ def run():
 
         # 一个点故意偏 20 像素时，单点阈值必须拒绝，且不改写已有文件。
         settings['extrinsics']['image_points_pixels'][0][0] += 20.
+        misclicked = np.asarray(settings['extrinsics']['image_points_pixels'])
+        assert tool.suspect_clicks(planar_world, misclicked, fitted, distortion, 5.) == [1]
         config.write_text(yaml.safe_dump(settings))
         previous_planar = path.read_bytes()
         assert command('extrinsics', check=False).returncode != 0

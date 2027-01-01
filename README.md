@@ -21,7 +21,7 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 雷达采图/建图工具 | 已实现 | `scripts/lidar-capture.sh`：增量 GICP 拼接、Qt 可视化、走动人员过滤；合成移动场景与实机采图通过，移动轨迹精度未用外部真值核对 |
 | 海康相机采集 + YOLO + ByteTrack + PnP | 已移植 | 宿主机运行；实机取帧验证过，场地精度未验证 |
 | 相机内参标定 | 已实现 | 棋盘自动拍 90 张、逐点误差、YAML 导入 |
-| 相机外参标定 | 已实现 | 参考点 PnP、SQPNP 共面点、误点检查、自动同步合并文件 |
+| 相机外参标定 | 已实现 | 多候选 PnP、RANSAC 误点提示、自动同步合并文件 |
 | 相机-雷达手眼标定 | 已实现 | 相机+雷达刚性连接、标定板固定；GICP 位姿序列 + solvePnP，`cv2.calibrateHandEye` 求 `T_lidar_cam`；合成数据测试通过，实机待标 |
 | 相机观测桥（宿主 → 容器） | 已实现 | 轮询 `.logs/camera/state.json`，发布 ROS 观测 |
 | 无线电只读接收 | 已实现 | `0x0A01` 位置、`0x0A02~0x0A06` 扩展状态与密钥；裁判下行由 `referee_link` 处理 |
@@ -296,9 +296,21 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 > `background_source: map_pcd` 时直接用 `background_pcd` 建背景，跳过实时采集，启动即可用，
 > 参考 T-DT_Radar/src/lidar/dynamic_cloud 的场地点云 KD-tree 做法。
 
+背景差分先检查当前格的一个真实背景点。只有实际距离在 `background_distance` 内才提前判为背景，
+其余点继续查完整 KD-tree。大范围点云超出 PCL 的 32 位体素索引时，改用稀疏三维格计算重心。
+
+低频簇默认开启 `cluster.compensate_low_motion`。至少 4 帧且每帧至少 3 个点时，
+按各帧中心拟合平面匀速运动。拟合通过速度、位移和残差检查后，将点对齐到该簇最后一次观测，
+再做尺寸筛选。拟合不可靠或补偿后框的水平对角线没有缩短时沿用原框。高频单帧不参与补偿。
+
 ### 相机-雷达手眼标定
 
-用于相机和雷达刚性连接、标定板固定、整体移动的场景，求
+参考点外参与手眼标定的棋盘位姿共用 PnP 求解器。共面参考点先转入局部平面，检查 IPPE 的两个解，
+并与 SQPnP、迭代法的候选一起做 LM 精化。非共面点使用 EPnP 替代 IPPE。
+按全点重投影 RMS 选择正深度解。手动选点超过验收门限时，若至少有 6 个点且 RANSAC
+找到足够多的内点，终端会提示可疑点编号。验收仍检查全部点，失败时保留之前的标定文件。
+
+手眼标定用于相机和雷达刚性连接、标定板固定、整体移动的场景，求
 `p_lidar = X * p_cam` 的 `X = T_lidar_cam`。
 
 ```bash
@@ -432,9 +444,23 @@ GICP 收敛后 `has_extrinsics_ = true`，单次运行内不再更新；配准�
 python3 tests/camera_lidar_calibration.py   # 手眼标定合成数据
 ```
 
+可选的 EGA 点云基准在装有 PCL 和 ROS 2 Jazzy 的宿主机运行。按时间顺序读取最多 145 帧，
+用前 20 帧生成 3 cm 体素背景，其余帧对照完整 KD-tree，逐点检查 18 cm 阈值下的前景分类。
+计时只覆盖背景查询，不评估检测准确率或整条 ROS 链路的延迟。可用 `--frames 1000` 延长回放。
+
+```bash
+source /opt/ros/jazzy/setup.bash
+mkdir -p .logs
+g++ -std=c++17 -O3 -Isrc/lidar/radar_common/include tests/lidar_background.cpp \
+  $(pkg-config --cflags --libs pcl_filters pcl_kdtree) -o .logs/lidar_background
+bag="$HOME/EGA_Radar_Algorithm/recordings/replay_sample/rosbag_livox_lidar/rosbag_livox_lidar_0.db3"
+set -o pipefail
+/usr/bin/python3 tests/ega_lidar.py "$bag" | .logs/lidar_background
+```
+
 集成测试覆盖：
 
-- 雷达背景、前景、聚类、双频去重、确认、漏检保持与超时；
+- 雷达背景、前景、聚类、双频去重、低频移动补偿与抖动回退、确认、漏检保持与超时；
 - 固定/外部雷达外参；
 - GICP 自动定位（合成场地点云恢复 `T_map_lidar`）；
 - 无线电帧拆包、CRC、`0x0201` 蓝/红双方颜色、`0x0A01` 六槽映射；

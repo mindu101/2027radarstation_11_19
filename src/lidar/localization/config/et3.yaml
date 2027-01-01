@@ -136,6 +136,7 @@ foreground_Kdtree:
 # =============================================================================
 cluster:
   high_tolerance: 0.06            # 高频聚类邻接距离，米
+  compensate_low_motion: true     # 低频簇匀速运动可信时，将历史点对齐到最新实测时刻
   low_tolerance: 0.35             # 低频聚类邻接距离，米
   high_min_points: 19             # 高频单帧簇最少点数
   low_min_points: 6               # 低频累积簇最少点数

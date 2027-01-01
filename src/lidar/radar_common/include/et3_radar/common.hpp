@@ -1,8 +1,9 @@
 // 来源：本工程对 roscpp 参数、点云转换和输入检查的共享封装。
 #pragma once
 
+#include <algorithm>
 #include <cmath>
-#include <pcl/filters/voxel_grid.h>
+#include <et3_radar/voxel.hpp>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <pcl_conversions/pcl_conversions.h>
@@ -13,8 +14,6 @@
 #include <vector>
 
 namespace et3 {
-
-using Cloud = pcl::PointCloud<pcl::PointXYZ>;
 
 inline void require(bool condition, const std::string &error_message) {
   if (!condition) {
@@ -77,7 +76,9 @@ inline Cloud::Ptr decodePointCloud(const sensor_msgs::PointCloud2 &message) {
     for (const auto &field : message.fields) {
       const bool matches_coordinate = field.name == coordinate_name;
       const bool is_float = field.datatype == sensor_msgs::PointField::FLOAT32;
-      if (matches_coordinate && is_float) {
+      if (matches_coordinate && is_float && field.count == 1 &&
+          static_cast<size_t>(field.offset) + sizeof(float) <=
+              message.point_step) {
         found = true;
       }
     }
@@ -94,18 +95,16 @@ inline Cloud::Ptr decodePointCloud(const sensor_msgs::PointCloud2 &message) {
   const bool complete_data = message.data.size() >= expected_data_size;
   require(valid_row_size && complete_data, "truncated PointCloud2");
 
-  Cloud decoded_cloud;
-  pcl::fromROSMsg(message, decoded_cloud);
   Cloud::Ptr finite_cloud(new Cloud);
-  finite_cloud->reserve(decoded_cloud.size());
-  for (const auto &point : decoded_cloud) {
-    const bool finite_coordinates = std::isfinite(point.x) &&
-                                    std::isfinite(point.y) &&
-                                    std::isfinite(point.z);
-    if (finite_coordinates) {
-      finite_cloud->push_back(point);
-    }
-  }
+  pcl::fromROSMsg(message, *finite_cloud);
+  auto &points = finite_cloud->points;
+  points.erase(std::remove_if(points.begin(), points.end(),
+                              [](const pcl::PointXYZ &point) {
+                                return !point.getVector3fMap().allFinite();
+                              }),
+               points.end());
+  finite_cloud->width = points.size();
+  finite_cloud->height = 1;
   // PCL 的 is_dense 表示不存在 NaN/Inf，与点在空间中有多密无关。
   finite_cloud->is_dense = true;
   return finite_cloud;
@@ -117,21 +116,6 @@ encodePointCloud(const Cloud &cloud, const std_msgs::Header &header) {
   pcl::toROSMsg(cloud, message);
   message.header = header;
   return message;
-}
-
-// PCL
-// 体素降采样用格内点的重心代表该格。低频需要逐点时间戳时另用保留原始点的去重。
-inline Cloud::Ptr downsamplePointCloud(const Cloud::Ptr &cloud,
-                                       double voxel_size) {
-  if (voxel_size <= 0 || cloud->empty()) {
-    return cloud;
-  }
-  pcl::VoxelGrid<pcl::PointXYZ> filter;
-  filter.setInputCloud(cloud);
-  filter.setLeafSize(voxel_size, voxel_size, voxel_size);
-  Cloud::Ptr downsampled_cloud(new Cloud);
-  filter.filter(*downsampled_cloud);
-  return downsampled_cloud;
 }
 
 // 每路消息各自记录最后一个通过校验的时间戳，拒绝重复与倒序消息。

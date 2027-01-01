@@ -3,6 +3,8 @@
 #include <et3_radar/common.hpp>
 #include <et3_radar_msgs/CloudWindow.h>
 #include <et3_radar_msgs/DetectionArray.h>
+#include <limits>
+#include <map>
 #include <pcl/search/kdtree.h>
 #include <pcl/segmentation/extract_clusters.h>
 #include <visualization_msgs/MarkerArray.h>
@@ -23,6 +25,74 @@ class Cluster {
   int minimum_cluster_points_[2], maximum_cluster_points_;
   std::vector<double> minimum_cluster_size_, maximum_cluster_size_;
   bool size_filter_enabled_, ground_filter_enabled_;
+  bool compensate_motion_;
+
+  // 低频窗口按帧拟合 XY 匀速运动，避免点数多的帧主导结果。
+  // 只对有持续支持的直线运动补偿，时间基准取簇内最新实测点。
+  static void alignMovingCluster(const et3::Cloud &cloud,
+                                 const std::vector<int> &indices,
+                                 const std::vector<ros::Time> &stamps,
+                                 ros::Time latest, Eigen::Vector3f &lower,
+                                 Eigen::Vector3f &upper) {
+    struct Slice {
+      Eigen::Vector2d sum = Eigen::Vector2d::Zero();
+      int count = 0;
+    };
+    std::map<ros::Time, Slice> slices;
+    for (int i : indices) {
+      auto &slice = slices[stamps[i]];
+      slice.sum += cloud[i].getVector3fMap().head<2>().cast<double>();
+      ++slice.count;
+    }
+    if (slices.size() < 4 || slices.begin()->first.isZero())
+      return;
+    const double span = (latest - slices.begin()->first).toSec();
+    if (span < 0.15)
+      return;
+
+    double sum_t = 0, sum_tt = 0, sum_pp = 0;
+    Eigen::Vector2d sum_p = Eigen::Vector2d::Zero();
+    Eigen::Vector2d sum_tp = Eigen::Vector2d::Zero();
+    for (const auto &entry : slices) {
+      if (entry.second.count < 3)
+        return;
+      const double t = (entry.first - latest).toSec();
+      const Eigen::Vector2d p = entry.second.sum / entry.second.count;
+      sum_t += t;
+      sum_tt += t * t;
+      sum_p += p;
+      sum_pp += p.squaredNorm();
+      sum_tp += t * p;
+    }
+    const double n = slices.size();
+    const double variance_t = sum_tt - sum_t * sum_t / n;
+    const double variance_p = sum_pp - sum_p.squaredNorm() / n;
+    if (variance_t <= 0 || variance_p <= 0)
+      return;
+    const Eigen::Vector2d velocity =
+        (sum_tp - sum_p * (sum_t / n)) / variance_t;
+    const double residual = variance_p - velocity.squaredNorm() * variance_t;
+    // 位移至少 15 cm，速度不超过 6 m/s，R² >= 0.90 且拟合 RMS <= 6 cm。
+    if (velocity.norm() * span < 0.15 || velocity.norm() > 6.0 ||
+        residual > 0.10 * variance_p || residual > n * 0.06 * 0.06)
+      return;
+
+    Eigen::Vector2f lo =
+        Eigen::Vector2f::Constant(std::numeric_limits<float>::max());
+    Eigen::Vector2f hi = -lo;
+    for (int i : indices) {
+      const Eigen::Vector2f shifted =
+          cloud[i].getVector3fMap().head<2>() +
+          (velocity * (latest - stamps[i]).toSec()).cast<float>();
+      lo = lo.cwiseMin(shifted);
+      hi = hi.cwiseMax(shifted);
+    }
+    if ((hi - lo).squaredNorm() < (upper - lower).head<2>().squaredNorm()) {
+      lower.head<2>() = lo;
+      upper.head<2>() = hi;
+    }
+  }
+
   void processCloudWindow(const et3_radar_msgs::CloudWindow::ConstPtr &window,
                           int source) {
     if (!et3::acceptHeader(window->cloud.header, map_frame_,
@@ -69,11 +139,20 @@ class Cluster {
         Eigen::Vector3f lower_corner =
             cloud->points[cluster.indices.front()].getVector3fMap();
         Eigen::Vector3f upper_corner = lower_corner;
+        ros::Time latest =
+            has_point_stamps ? ros::Time() : window->cloud.header.stamp;
         for (const int point_index : cluster.indices) {
+          if (has_point_stamps)
+            latest = std::max(latest, window->point_stamps[point_index]);
           const auto coordinates = cloud->points[point_index].getVector3fMap();
           lower_corner = lower_corner.cwiseMin(coordinates);
           upper_corner = upper_corner.cwiseMax(coordinates);
         }
+        if (compensate_motion_ && !is_high_frequency && has_point_stamps &&
+            cluster.indices.size() >= 12 &&
+            latest <= window->cloud.header.stamp)
+          alignMovingCluster(*cloud, cluster.indices, window->point_stamps,
+                             latest, lower_corner, upper_corner);
         const Eigen::Vector3f size = upper_corner - lower_corner;
         const Eigen::Vector3f center = (lower_corner + upper_corner) * 0.5f;
 
@@ -111,15 +190,7 @@ class Cluster {
         detection.size.y = size.y();
         detection.size.z = size.z();
         detection.point_count = cluster.indices.size();
-        detection.latest_stamp = window->cloud.header.stamp;
-        if (has_point_stamps) {
-          detection.latest_stamp = ros::Time();
-          for (const int point_index : cluster.indices) {
-            const auto point_stamp = window->point_stamps[point_index];
-            detection.latest_stamp =
-                std::max(detection.latest_stamp, point_stamp);
-          }
-        }
+        detection.latest_stamp = latest;
         output.detections.push_back(detection);
         visualization_msgs::Marker box;
         box.header = output.header;
@@ -193,6 +264,7 @@ public:
       et3::require(minimum_cluster_size_[i] >= 0 &&
                        maximum_cluster_size_[i] >= minimum_cluster_size_[i],
                    "invalid size limits");
+    private_handle_.param("compensate_low_motion", compensate_motion_, true);
     private_handle_.param("enable_size_filter", size_filter_enabled_, true);
     private_handle_.param("enable_ground_filter", ground_filter_enabled_, true);
     private_handle_.param("min_bottom_height", minimum_bottom_height_, -0.15);

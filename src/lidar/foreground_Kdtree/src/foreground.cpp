@@ -5,7 +5,7 @@
 #include <et3_radar_msgs/CloudWindow.h>
 #include <geometry_msgs/TransformStamped.h>
 #include <map>
-#include <pcl/kdtree/kdtree_flann.h>
+#include "background_index.hpp"
 #include <tuple>
 
 class Foreground
@@ -17,7 +17,7 @@ class Foreground
   ros::Publisher high_window_publisher_, low_window_publisher_;
   ros::Publisher high_cloud_publisher_, low_cloud_publisher_;
 
-  pcl::KdTreeFLANN<pcl::PointXYZ> background_tree_;
+  et3::BackgroundIndex background_index_;
   et3::Cloud::Ptr background_cloud_;
   Eigen::Vector3f lidar_origin_in_map_ = Eigen::Vector3f::Zero();
   bool has_lidar_origin_ = false;
@@ -69,7 +69,7 @@ class Foreground
         return;
       }
       background_cloud_ = received_cloud;
-      background_tree_.setInputCloud(background_cloud_);
+      background_index_.reset(background_cloud_, background_distance_);
       // 新背景不能和按旧背景剔除出来的前景混用。
       far_frames_.clear();
       next_low_publish_stamp_ = ros::Time();
@@ -82,12 +82,12 @@ class Foreground
     }
   }
 
-  double distanceFromLidar(const pcl::PointXYZ &point) const
+  double squaredRange(const pcl::PointXYZ &point) const
   {
     // 输入点已在 map 坐标系，必须减去雷达在 map 下的原点才能测距。
     const Eigen::Vector3f offset =
         point.getVector3fMap() - lidar_origin_in_map_;
-    return offset.norm();
+    return offset.squaredNorm();
   }
 
   et3::Cloud::Ptr extractForeground(const et3::Cloud &input_cloud)
@@ -95,20 +95,16 @@ class Foreground
     et3::Cloud::Ptr foreground_cloud(new et3::Cloud);
     std::vector<int> nearest_point_index(1);
     std::vector<float> nearest_squared_distance(1);
-    const double squared_background_threshold =
-        background_distance_ * background_distance_;
+    const double min_squared = min_range_ * min_range_;
     for (const auto &point : input_cloud)
     {
-      if (distanceFromLidar(point) < min_range_)
+      if (squaredRange(point) < min_squared)
       {
         continue;
       }
 
-      // KD-tree 返回平方距离，和平方阈值比较以避免逐点开方。
-      const int neighbors_found = background_tree_.nearestKSearch(
-          point, 1, nearest_point_index, nearest_squared_distance);
-      if (neighbors_found == 0 ||
-          nearest_squared_distance[0] > squared_background_threshold)
+      if (!background_index_.contains(point, nearest_point_index,
+                                      nearest_squared_distance))
       {
         foreground_cloud->push_back(point);
       }
@@ -122,8 +118,7 @@ class Foreground
     et3::Cloud::Ptr far_cloud(new et3::Cloud);
     for (const auto &point : foreground_cloud)
     {
-      const double range = distanceFromLidar(point);
-      if (range > far_distance_threshold_)
+      if (squaredRange(point) > far_distance_threshold_ * far_distance_threshold_)
       {
         far_cloud->push_back(point);
       }

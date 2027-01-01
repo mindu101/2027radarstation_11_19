@@ -328,7 +328,21 @@ def check_strict_time_pairing():
     print('PASS: no extrapolation or interpolation across a LiDAR tracking gap')
 
 
+def check_board_pnp():
+    board = cal.board_object_points(11, 8, .02)
+    matrix = np.float64([[2350., 0., 720.], [0., 2340., 540.], [0., 0., 1.]])
+    distortion = np.float64([-.06, .12, .001, -.003, 0.])
+    rotation = np.float64([.23, -.32, .02])
+    translation = np.float64([-.08, -.06, 1.35])
+    corners = cv2.projectPoints(board, rotation, translation, matrix, distortion)[0]
+    rvec, tvec, rms = cal.solve_board_pose(board, corners, matrix, distortion)
+    np.testing.assert_allclose(rvec.ravel(), rotation, atol=1e-5)
+    np.testing.assert_allclose(tvec.ravel(), translation, atol=1e-5)
+    assert rms < .001
+
+
 def main():
+    check_board_pnp()
     check_board_reacquisition()
     check_strict_time_pairing()
     rng = np.random.default_rng(7)

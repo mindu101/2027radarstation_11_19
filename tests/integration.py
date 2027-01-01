@@ -208,6 +208,45 @@ try:
     check(rate_values[-1].frame_count==6,'sliding window uses half-open time interval without clearing at publish')
     stop(p)
 
+    # 0.5 秒内位移 0.75m 的车体原始框长 1.05m，会被 0.8m 尺寸上限剔除。
+    # 最新实测帧早于窗口末尾，不能外推到没有观测的时刻。
+    rospy.set_param('/qa_motion/cluster', dict(
+        low_tolerance=.35, low_min_points=6, min_size=[.2, .2, 0.],
+        max_size=[.8, .65, 1.], compensate_low_motion=True))
+    outputs = watch('/qa_motion/detections/low', DetectionArray)
+    p = start(['rosrun', 'et3_cluster', 'cluster_node', '__ns:=/qa_motion',
+               '__name:=cluster'], 'motion')
+    windows = rospy.Publisher('/qa_motion/foreground/low', CloudWindow, queue_size=3)
+    wait(lambda: windows.get_num_connections() and subscribers[-1].get_num_connections(),
+         what='motion window and output subscribers')
+
+    def window_detection(start_time, offsets):
+        points, stamps = [], []
+        for i, offset in enumerate(offsets):
+            for dx in [-.15, 0., .15]:
+                for dy in [-.12, .12]:
+                    points.append((10. + offset + dx, 2. + dy, .2))
+                    stamps.append(rospy.Time.from_sec(start_time + i * .1))
+        header = Header(stamp=rospy.Time.from_sec(start_time + .6), frame_id='map')
+        msg = CloudWindow(cloud=pc.create_cloud_xyz32(header, points),
+                          window_start=stamps[0], frame_count=len(offsets),
+                          point_stamps=stamps)
+        windows.publish(msg)
+        wait(lambda: outputs and outputs[-1].header.stamp == header.stamp,
+             what='time-aligned cluster')
+        assert len(outputs[-1].detections) == 1
+        detection = outputs[-1].detections[0]
+        assert detection.latest_stamp == stamps[-1] and detection.point_count == len(points)
+        return detection
+
+    moving = window_detection(1100., [.15 * i for i in range(6)])
+    check(np.allclose([moving.position.x, moving.size.x], [10.75, .30], atol=1e-5),
+          'low window motion compensation recovers size and latest measured position')
+    jitter = window_detection(1101., [0., .2, 0., .2, 0., .2])
+    check(np.allclose([jitter.position.x, jitter.size.x], [10.1, .50], atol=1e-5),
+          'inconsistent motion retains the original cluster bounds')
+    stop(p)
+
     def tracker(name, overrides=None):
         ns='/'+name
         rospy.set_param(ns+'/map_frame','map')

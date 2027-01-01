@@ -276,30 +276,12 @@ def board_object_points(columns, rows, square_size):
 
 
 def solve_board_pose(object_points, image_points, camera_matrix, distortion):
-    flags = [getattr(cv2, 'SOLVEPNP_SQPNP', None), cv2.SOLVEPNP_IPPE,
-             cv2.SOLVEPNP_ITERATIVE]
-    for flag in flags:
-        if flag is None:
-            continue
-        try:
-            solved, rvec, tvec = cv2.solvePnP(object_points, image_points, camera_matrix,
-                                             distortion, flags=flag)
-        except cv2.error:
-            continue
-        if not solved:
-            continue
-        rvec, tvec = cv2.solvePnPRefineLM(object_points, image_points,
-                                          camera_matrix, distortion, rvec, tvec)
-        camera_points = (object_points @ cv2.Rodrigues(rvec)[0].T +
-                         tvec.reshape(1, 3))
-        if not np.all(camera_points[:, 2] > 0):
-            continue
-        projected, _ = cv2.projectPoints(object_points, rvec, tvec,
-                                         camera_matrix, distortion)
-        errors = np.linalg.norm(projected.reshape(-1, 2) -
-                                np.asarray(image_points).reshape(-1, 2), axis=1)
-        return rvec, tvec, float(math.sqrt(float(np.mean(errors ** 2))))
-    raise ValueError('solvePnP failed: no valid board pose')
+    rvec, tvec = cc.solve_extrinsic(object_points, image_points, camera_matrix,
+                                    distortion, planar=True)
+    projected = cv2.projectPoints(np.asarray(object_points, dtype=np.float64), rvec, tvec,
+                                  camera_matrix, distortion)[0]
+    errors = projected.reshape(-1, 2) - np.asarray(image_points).reshape(-1, 2)
+    return rvec, tvec, float(np.sqrt(np.mean(np.sum(errors ** 2, axis=1))))
 
 
 # ---------------------------------------------------------------------------
