@@ -19,7 +19,7 @@ class Localization {
       gicp_aligned_publisher_;
   tf2_ros::StaticTransformBroadcaster static_transform_broadcaster_;
   std::string map_frame_, lidar_frame_, mode_, background_source_,
-      background_pcd_;
+      background_pcd_, expected_publisher_;
   Eigen::Affine3f lidar_to_map_ = Eigen::Affine3f::Identity();
   struct AngularCell {
     pcl::PointXYZ point;
@@ -313,12 +313,26 @@ class Localization {
              affine.translation().z());
   }
 
-  void receiveCloud(const sensor_msgs::PointCloud2::ConstPtr &message) {
+  void receiveCloud(const ros::MessageEvent<sensor_msgs::PointCloud2 const> &event) {
+    if (!expected_publisher_.empty() && event.getPublisherName() != expected_publisher_) {
+      ROS_WARN_THROTTLE(3, "Ignoring point cloud from %s, expected %s",
+                        event.getPublisherName().c_str(), expected_publisher_.c_str());
+      return;
+    }
+    const auto message = event.getMessage();
     if (!et3::acceptHeader(message->header, lidar_frame_,
                            previous_cloud_stamp_))
       return;
     try {
       const auto input_cloud = et3::decodePointCloud(*message);
+      // ET3 无回波点为零，必须在平移前剔除，否则会在站位形成假点簇。
+      auto &points = input_cloud->points;
+      points.erase(std::remove_if(points.begin(), points.end(), [this](const auto &p) {
+        const double r2 = p.getVector3fMap().squaredNorm();
+        return r2 == 0 || r2 < min_range_ * min_range_;
+      }), points.end());
+      input_cloud->width = points.size();
+      if (points.empty()) return;
       if (!has_extrinsics_) {
         if (mode_ == "gicp") {
           collectGicpCloud(*input_cloud, message->header);
@@ -474,6 +488,7 @@ public:
           "external_transform", 1, &Localization::receiveExternalTransform,
           this);
     }
+    private_handle_.param<std::string>("expected_publisher", expected_publisher_, "");
     const auto input_topic = et3::readStringParameter(
         private_handle_, "input_topic", "/ws_points_raw");
     input_subscriber_ = node_handle_.subscribe(

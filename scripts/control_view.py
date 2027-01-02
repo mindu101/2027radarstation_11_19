@@ -71,8 +71,8 @@ def button(text, callback, kind='', glyph='', color='#41556b'):
 
 
 def point_cloud(path):
-    """Oblique orthographic preview of the configured static map, colored by height."""
-    cloud = read_pcd_xyz(path)
+    """Oblique preview of a sampled ET3 frame or a configured static PCD."""
+    cloud = np.load(path, allow_pickle=False) if path.suffix == '.npy' else read_pcd_xyz(path)
     if not len(cloud):
         raise ValueError('地图没有有效点')
     x, y, z = cloud.T

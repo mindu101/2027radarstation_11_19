@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -41,16 +41,11 @@ struct TargetFusionState {
     SourceObservation lidar;
     std::unique_ptr<TargetFilter> radio_filter;
     std::unique_ptr<TargetFilter> vision_filter;  // 相机 + 激光雷达共用
+    std::deque<SourceObservation> camera_history;
+    std::optional<uint32_t> lidar_id;
     int target_id = -1;
     uint8_t last_source = 0;
     double last_output_time_seconds = 0.0;
-};
-
-// 激光雷达轨迹与相机目标槽的关联历史，对应 T-DT 的 id_history 投票。
-struct LidarAssociationState {
-    std::deque<std::pair<double, Eigen::Vector2d>> history;
-    std::deque<int> target_id_votes;
-    int target_id = -1;
 };
 
 struct FusionParameters {
@@ -70,6 +65,8 @@ struct FusionParameters {
 
     double lidar_camera_time_window_seconds = 1.0;
     double lidar_camera_gate_meters = 0.9;
+    double association_hold_seconds = 1.5;
+    double association_switch_penalty_meters = 0.10;
     int association_history_length = 20;
 
     double process_noise_position = 10.0;
@@ -116,14 +113,17 @@ private:
     void count_miss(SourceObservation& observation, int maximum_missed_frames) const;
     void update_source(SourceObservation& observation, const Eigen::Vector2d& position,
                        double observation_time_seconds) const;
-    void associate_lidar_track(LidarAssociationState& association, double observation_time,
-                               const Eigen::Vector2d& position);
+    bool update_vision(TargetFusionState& target, const Eigen::Vector2d& position,
+                       double stamp, double variance);
     void publish_markers(const et3_vision_interface::FusionTargetArray& result,
                          const ros::Time& stamp);
 
     FusionParameters parameters_;
     std::vector<TargetFusionState> targets_;
-    std::map<uint64_t, LidarAssociationState> lidar_associations_;
+    std::map<uint32_t, double> last_seen_by_track_;
+    double last_camera_frame_ = 0.0;
+    double last_lidar_frame_ = 0.0;
+    double last_radio_frame_ = 0.0;
     int self_color_ = -1;
     double field_to_map_yaw_radians_ = 0.0;
 

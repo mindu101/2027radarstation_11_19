@@ -32,7 +32,7 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 
 | 页面 | 常用操作 |
 | --- | --- |
-| 系统总览 | 按当前 `fusion.input_mode` 启动、重启、查看状态或停止。可勾选跳过编译、无窗口运行，相机加雷达模式还可关闭相机。右边是磁盘上的静态 PCD 预览 |
+| 系统总览 | 按当前 `fusion.input_mode` 启动、重启、查看状态或停止。可勾选跳过编译、无窗口运行，相机加雷达模式还可关闭相机。默认在右边显示融合监控生成的 ET3 抽样预览，无窗口模式不生成预览 |
 | 相机与监控 | 单独启停相机检测、打开或关闭原有融合监控窗口、校验模型、测试跟踪和投影 |
 | 建图与定位 | 检查点云、启动采图、打开 GICP 辅助配准。手动同步站位时选择对应 JSON 并确认写入 |
 | 标定工具 | 查看文件状态、采集棋盘、求解内外参、采集手眼配对数据。选点和采集继续在原工具窗口里操作 |
@@ -81,7 +81,7 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 ./start.sh                        # 编译、检查点云、启动链路、启动相机、打开 RViz 和 Qt 监控界面
 ./start.sh --headless             # 不开 RViz 和 Qt 监控界面
 ./start.sh --no-build             # 不重新编译
-./start.sh --no-camera            # 不启动相机检测
+./start.sh --no-camera            # 不启动相机检测或相机桥，监控窗口只显示点云面板
 ./start.sh restart --no-build     # 重启处理链路（改了 et3.yaml 后用这个）
 ./start.sh status                 # 看驱动、容器、相机、数据流是否正常
 ./start.sh stop                   # 停止处理链路，雷达驱动和 ROS Master 保留
@@ -89,8 +89,8 @@ docker compose -f docker/compose.yaml exec -T et3 bash -lc '
 
 `./start.sh` 按顺序做这些事：
 
-1. 在容器里增量编译，日志在 `.logs/live/build.log`。
-2. 检查雷达驱动和真实点云。网卡地址或路由丢了会自动恢复，这一步可能要你输入 sudo 密码。没有真实点云就直接停下，不会继续往下启动。
+1. 检查雷达专用网口。无物理链路时检查 ET3 供电和网线。网卡地址或路由丢了会尝试恢复，可能需要 sudo 密码。
+2. 在容器里增量编译（日志在 `.logs/live/build.log`），检查驱动与点云。没有收到符合条件的 ET3 帧就停止启动。
 3. 用 roslaunch 启动定位、前景、聚类、跟踪、相机桥和融合，日志在 `.logs/live/launch.log`。
 4. 等背景、前景和轨迹都有输出。
 5. 把当前雷达站位同步进 et3.yaml 和相机外参，见第 5 节。
@@ -113,8 +113,8 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...    # 裁判上报，读写
 
 背景来源由 `localization.background_source` 决定：
 
-- `map_pcd`（现在的设置）：启动时直接读 `background_pcd`，不用清场。
-- `live`：配准成功后，现场采 `background_duration` 秒当背景，这几秒里场地要空着。
+- 默认使用 `live`。保持雷达静止，配准后清场约 4 秒，让 ET3 采集背景。采集期间静止的车可能被当成背景，清场后可用 `./start.sh restart --no-build` 重采。
+- 选择 `map_pcd` 时直接读 `background_pcd`。这只影响背景差分，实时扫描仍来自 ET3。
 
 ### 1.2 相机加无线电模式
 
@@ -265,15 +265,15 @@ cp .logs/lidar_capture/<新图>.pcd src/lidar/localization/config/RM2026.pcd
 localization:
   mode: gicp
   gicp_map_pcd: config/RM2026.pcd      # 配准用的地图
-  background_source: map_pcd
-  background_pcd: config/RM2026.pcd    # 前景检测当作“背景”的地图
+  background_source: live
+  background_pcd: config/RM2026.pcd    # 只在 map_pcd 模式使用
   gicp_initial_translation: [0.0, 0.0, 0.0]
   gicp_initial_rpy_deg: [0.0, 0.0, 0.0]
 ```
 
 要注意几点：
 
-- **`gicp_map_pcd` 和 `background_pcd` 要指向同一张图。** 代码不会检查这一点，它们各读各的。只换了其中一个，前景检测拿旧地图当背景，墙和柱子会被当成前景。
+- **选择 `map_pcd` 时建议 `gicp_map_pcd` 和 `background_pcd` 指向同一张图。** 代码不会检查这一点，它们各读各的。只换了其中一个，前景检测拿旧地图当背景，墙和柱子会被当成前景。
 - **初值要和新图对得上。** `gicp_initial_*` 是雷达在 map 里的大致位置。新图的原点是你点 Start mapping 时雷达的位置，所以如果当时就放在工作站位，初值填 0 就行；不是的话，填一个大致的位置和朝向。配准成功后，`start.sh` 会自动把精确值写回 et3.yaml（改动超过 0.02 米或 0.5 度才写，旧文件备份在 `.logs/station/`）。
 - **检查是否配准成功。** `restart` 末尾显示“启动成功”，说明背景、前景和轨迹都出来了，配准是通的。想单独确认，在容器里跑：
 
@@ -287,7 +287,6 @@ localization:
   - 确认新图和现场一致，没有混进离群点。
   - 把 `gicp_fitness_threshold` 放宽一点（现在 0.45），或调 `gicp_voxel_size`（现在 0.1）。
 - 路径也可以写绝对路径，写容器里的路径：`/work/et3_ws/.logs/lidar_capture/<新图>.pcd`。相对路径是相对 `src/lidar/localization/` 的。
-- 只想用现场采的背景，把 `background_source` 改成 `live`，这时不需要 `background_pcd`。
 - 点数很多时，启动会按 `background_voxel_size`（0.03）和 `gicp_voxel_size`（0.1）降采样，启动会慢一点。
 
 ### 2.4 换图以后，哪些东西要跟着改
@@ -428,11 +427,12 @@ cp src/lidar/localization/config/backup/RM2026.pcd.<备份时间> \
 - 需要桌面环境（`DISPLAY`）和 `xauth`，要在桌面终端里运行。日志在 `.logs/live/camera_dashboard.log`。
 - `./start.sh`（或 `start-camera-radio.sh`）默认自动打开此界面，并在 `stop` 时关闭；也可以用上述命令单独操作。
 - 右侧小地图显示什么，由 et3.yaml 的 `dashboard.minimap.source` 决定：
-  - `pcd_map`（现在的设置）：画场地点云，红色是雷达轨迹，绿色是相机检测。
+  - 默认 `live_cloud` 显示 `/radar/cloud_map` 最新帧，监控下方显示点数和帧龄。超时 1 秒自动清屏。红点表示雷达轨迹，绿点表示相机检测，黄圈表示融合目标。点击 Reset view 可重算视野。相机加无线电模式自动改用 `field_image`。
+  - `pcd_map` 显示静态场地点云。
   - `camera_frame`：显示最新的相机快照。
   - `field_image`：显示仓库根目录的 `field.jpg`，叠加融合结果。
 - `pcd_map` 默认画 `localization.gicp_map_pcd` 指向的地图，想画别的图，填 `dashboard.minimap.pcd_path`。
-- PCD 下方 `Camera map` 提示绿色点实际显示数量。`no detections` 表示最新快照没有检测轨迹；`behind camera` / `ray parallel to plane` 表示像素无法向前投影到指定地面；`outside PCD` 给出一个落在地图边界外的 XY 示例。左侧检测框仍保留，便于区分检测问题和地图坐标问题。
+- 点云下方 `Camera map` 提示绿色点实际显示数量。`no detections` 表示最新快照没有检测轨迹；`behind camera` / `ray parallel to plane` 表示像素无法向前投影到指定地面；`outside view` 给出一个落在地图边界外的 XY 示例。左侧检测框仍保留，便于区分检测问题和地图坐标问题。
 - 如果有检测框但坐标不合理，先核对当前地图的相机外参，以及 `camera_pipeline.yaml` 的 `projection_height_m`（不一定是 0）。相机检测启动日志会打印两者的 Z 高度。不要把地图外的坐标强行挪到边缘。
 - 改了 `dashboard` 这一段，或者换了地图，都要重启监控界面。
 
@@ -488,8 +488,8 @@ python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 15
 python3 /work/et3_ws/scripts/live_check.py camera --timeout 10
 ```
 
-- `raw`：有没有真实点云，坐标系是不是 `ws_scan`。
-- `pipeline`：背景是否就绪，高频和低频前景、轨迹有没有输出。
+- `raw`：检查 `/scan_frame` 发布的 `/ws_points_raw`，至少收到 5 帧，坐标系为 `ws_scan`，时间戳新鲜且递增，每帧含有效点。
+- `pipeline`：检查 `/radar/cloud_map`、背景就绪、高低频前景和轨迹输出。
 - `camera`：有没有 `/radar/camera/image_raw` 图像。这个话题来自容器里的海康相机节点，`./start.sh` 不会启动它（它用的是宿主机上的相机检测进程）。`./scripts/container.sh camera` 会启动这个相机容器并直接跑这项检查。
 
 `./start.sh status` 会把这几项一起跑一遍。
@@ -520,6 +520,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 | `camera_calibration.py` | 生成合成棋盘图，离线验证内外参求解和 YAML 导入 |
 | `camera_lidar_calibration.py` | 离线验证手眼求解和外参换算，不需要相机和 ROS |
 | `hikrobot_live.py` | 海康相机实机图像验收 |
+| `et3_replay.py` | 在独立 Master 回放 ET3 的 ROS 1 录包，验证定位、实时背景、前景、Qt 绘制和断流恢复。容器内运行 `python3 tests/et3_replay.py /路径/input.bag --mode gicp --preview /tmp/replay.png --pcd /tmp/replay.pcd`。录包与地图不对应时改用 `--mode fixed`。 |
 | `visual_demo.py` | 向测试 Master 的 `/qa/raw` 发合成点云，在 RViz 里看双频链路；`--duration` 设时长，默认 30 秒 |
 | `serial_io.py`、`serial_live.py` | 串口回归和实机联调 |
 
@@ -562,7 +563,7 @@ export ET3_REFEREE_TTY=/dev/serial/by-id/...
 
 ### 8.2 墙壁和柱子被当成机器人
 
-先看 `background_pcd` 是不是还指着旧地图，它要和 `gicp_map_pcd` 一致。想对比的话，临时把 `background_source` 改成 `live`，清场后重启。
+默认 `live` 模式下先确认背景采集时雷达未移动，清场后重启。使用 `map_pcd` 时检查 `background_pcd` 和 `gicp_map_pcd` 的坐标是否一致。
 
 ### 8.3 相机算出的位置明显不对
 

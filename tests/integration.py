@@ -95,11 +95,11 @@ try:
 
     cfg = yaml.safe_load(yaml.safe_dump(base))
     # 本测试用固定外参验证角度最远点背景，显式覆盖全局配置的 mode。
-    # 全局配置默认 background_source=map_pcd；本测试验证实时采集背景，改用 live。
+    # 独立 Master 上仅接受本测试节点发布的合成点云。
     cfg['localization'].update(mode='fixed', background_source='live',
                                background_duration=.3, background_min_frames=3,
                                translation=[1., 2., 0.], rotation_rpy_deg=[0., 0., 90.],
-                               input_topic='/qa/raw', background_voxel_size=0.)
+                               input_topic='/qa/raw', expected_publisher=rospy.get_name(), background_voxel_size=0.)
     cfg['foreground_Kdtree'].update(far_distance_threshold=3., accumulated_hz=1.,
                                    accumulation_window_sec=1.2, voxel_size=0., accumulated_voxel_size=0.)
     # 合成目标只有约 0.2m 高，近处目标的采样点间隔为 0.12m。
@@ -137,6 +137,11 @@ try:
     check(len(topics['background']) == 1, 'background published once and frozen')
     xyz = list(pc.read_points(topics['background'][-1], field_names=('x','y','z')))
     check(len(xyz)==1 and np.allclose(xyz[0], [1.,8.,0.], atol=1e-5), 'angular farthest background + nonzero translation/rotation')
+    stamp = cloud([(0., 0., 0.), (float('nan'), 1., 0.), (.05, 0., 0.), (6., 0., 0.)])
+    wait(lambda: any(m.header.stamp == stamp for m in topics['cloud_map']), what='live scan')
+    scan = next(m for m in topics['cloud_map'] if m.header.stamp == stamp)
+    check(scan.width == 1 and np.allclose(list(pc.read_points(scan))[0][:3], [1., 8., 0.]),
+          'no-return and blind-zone points removed before transformation')
     tf = topics['extrinsics'][-1]
     check(tf.header.frame_id=='map' and tf.child_frame_id=='ws_scan', 'TF direction map <- ws_scan')
     stamp = cloud([(6.,0.,0.), (.05,0.,0.), (1.,0.,.2), (4.,0.,.2)])
@@ -982,6 +987,7 @@ try:
              what='camera reacquire')
         empty_camera = CameraObservationArray(); empty_camera.header.stamp = rospy.Time.now()
         camera_pub.publish(empty_camera); time.sleep(.03)
+        empty_camera.header.stamp = rospy.Time.now()
         camera_pub.publish(empty_camera)
         wait(lambda: output(1) and not output(1).valid,
              what='camera miss frames limit stops output before time timeout')
@@ -1058,7 +1064,7 @@ try:
         finally:
             stop(gicp_node)
 
-    # 融合跨源身份投票：两个相机槽同时落入距离门限时，必须投给空间更近的一个。
+    # 跨源身份关联：一条新轨迹同时落入两个相机槽的门限时，选择空间更近的一个。
     rospy.set_param('/qa_fusion_vote/fusion', {
         'publish_period_seconds': .02, 'prediction_horizon_seconds': 0.,
         'radio_uses_latest_measurement_directly': True,
@@ -1122,6 +1128,55 @@ try:
              what='lidar votes for nearest camera slot')
         check(vote_target(1).source != 2,
               'nearer camera slot wins regardless of slot number order')
+
+        # 两条轨迹最近的都是槽 1，但只有 5.22 m 的轨迹也能分给槽 3。
+        def tracks_at(stamp, entries):
+            array = TargetStateArray()
+            array.header = Header(stamp=rospy.Time.now(), frame_id='map')
+            for ident, x in entries:
+                track = TargetState(id=ident, last_seen=stamp)
+                track.position.x = x
+                array.targets.append(track)
+            vote_lidar.publish(array)
+
+        tracks_at(rospy.Time.now(), [(78, 5.22), (79, 4.4)])
+        wait(lambda: vote_target(1).source == 2 and vote_target(3).source == 2
+             and vote_target(1).x_m < 4.9 and vote_target(3).x_m < 5.45,
+             what='one-to-one assignment with competing tracks')
+        check(True, 'two nearby camera identities get distinct lidar measurements')
+
+        # 两个槽做完全相同的运动，相距 16 m。一个按时间到达，一个延迟到达。
+        # 新相机位置已越过距离门限，必须按 last_seen 查历史才能匹配。
+        def pair_camera(offset):
+            frame = CameraObservationArray()
+            frame.header = Header(stamp=rospy.Time.now(), frame_id='map')
+            for robot, x, confidence in [(1, -4., .9), (3, 12., .9), (3, 21., .2)]:
+                frame.observations.append(CameraObservation(
+                    side=0, robot_id=robot, x_m=x + offset, position_valid=True,
+                    confidence=confidence))
+            vote_camera.publish(frame)
+            return frame
+
+        initial = pair_camera(0.)
+        wait(lambda: vote_target(0).source == 3 and vote_target(2).source == 3,
+             what='new slots before delayed lidar')
+        check(abs(vote_target(2).x_m - 12.) < 1e-5, 'one observation per camera identity')
+        stamp = initial.header.stamp + rospy.Duration(.005)
+        tracks_at(stamp, [(80, -3.9)])
+        wait(lambda: vote_target(0).source == 2, what='chronological reference')
+        pair_camera(1.5)
+        wait(lambda: vote_target(2).x_m > 12.5, what='second camera sample')
+        tracks_at(stamp, [(81, 12.1)])
+        wait(lambda: vote_target(2).source == 2, what='delayed lidar matched to camera history')
+        first, second = vote_target(0), vote_target(2)
+        check(abs(second.x_m - first.x_m - 16.) < 1e-4
+              and abs(second.velocity_x_mps - first.velocity_x_mps) < 1e-4,
+              'delayed and chronological fusion give identical position and velocity')
+        vote_camera.publish(initial)
+        tracks_at(stamp, [(81, 12.7)])
+        time.sleep(.06)
+        check(abs(vote_target(2).x_m - second.x_m) < 1e-5,
+              'old camera frames and repeated lidar last_seen do not move the filter')
     finally:
         stop(vote_node)
 

@@ -58,6 +58,19 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(result.stdout, b'up unset')
         self.assertNotEqual(subprocess.run([wrapper, 'shell'], env=env, capture_output=True).returncode, 0)
 
+    def test_live_banner_expires(self):
+        import numpy as np
+        path = self.work / 'live/et3_preview.npy'
+        path.parent.mkdir(exist_ok=True)
+        np.save(path, np.array([[1., 0., 2.], [2., 3., 0.]], dtype=np.float32))
+        self.ui.refresh_preview()
+        self.assertFalse(self.ui.banner.pixmap.isNull())
+        self.assertIn('ET3 实时点云', self.ui.banner.caption)
+        old = time.time() - 3
+        os.utime(path, (old, old))
+        self.ui.refresh_preview()
+        self.assertIsNone(self.ui.banner.pixmap)
+
     def test_timing_samples(self):
         rows = [f'[TRACK] buffer=120.0 ms update={i}.0 ms' for i in range(1, 71)]
         rows += ['[VISION] predict=1.80 ms track+armor=0.45 ms projection=0.20 ms',

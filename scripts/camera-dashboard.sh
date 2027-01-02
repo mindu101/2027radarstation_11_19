@@ -76,6 +76,7 @@ xauth nlist "$DISPLAY" | sed 's/^..../ffff/' | xauth -f "$auth" nmerge -
 stop_dashboard
 : > "$log"
 "${ET3[@]}" exec -d \
+  -e "ET3_DASHBOARD_CAMERA=${ET3_DASHBOARD_CAMERA:-true}" \
   -e "DISPLAY=$DISPLAY" \
   -e XAUTHORITY=/tmp/et3.xauthority \
   -e QT_X11_NO_MITSHM=1 \

@@ -102,6 +102,10 @@ mapfile -t network_values <<< "$network_config"
 network_interface=${network_values[0]}
 host_cidr=${network_values[1]}
 lidar_ip=${network_values[2]}
+if ip link show dev "$network_interface" 2>/dev/null | grep -q '<[^>]*NO-CARRIER'; then
+  echo "雷达网口 $network_interface 未检测到物理链路。请检查 ET3 供电和网线（$lidar_ip）。" >&2
+  exit 1
+fi
 lidar_route=$(ip route get "$lidar_ip" 2>/dev/null || true)
 interface_addresses=$(ip -o -4 address show dev "$network_interface" 2>/dev/null || true)
 host_ip=${host_cidr%/*}
@@ -165,9 +169,9 @@ echo '[3/4] 启动处理链路；背景来源见 et3.yaml 的 localization.backg
   source /opt/ros/noetic/setup.bash
   source /work/et3_ws/devel/setup.bash
   exec roslaunch --port=11321 et3_localization radar.launch "rviz:=$1" \
-    "radio_receiver:=$2" "referee_report:=$3" \
+    "radio_receiver:=$2" "referee_report:=$3" "camera_bridge:=$4" \
     > /work/et3_ws/.logs/live/launch.log 2>&1
-' et3-launch "$rviz" "$radio_receiver" "$referee_report"
+' et3-launch "$rviz" "$radio_receiver" "$referee_report" "$use_camera"
 echo '[4/4] 等待背景固定、双频前景与跟踪输出……'
 if ! run_ros timeout --signal=INT 45s python3 /work/et3_ws/scripts/live_check.py pipeline --timeout 30; then
   tail -60 "$ROOT/.logs/live/launch.log"
@@ -197,7 +201,7 @@ if [[ "$use_camera" == true ]]; then
 fi
 if [[ "$rviz" == true ]]; then
   echo '[dashboard] 打开 Qt 监控界面……'
-  if ! "$ROOT/scripts/camera-dashboard.sh" start; then
+  if ! ET3_DASHBOARD_CAMERA="$use_camera" "$ROOT/scripts/camera-dashboard.sh" start; then
     echo '处理链路已启动，但 Qt 监控界面启动失败；可单独运行 ./scripts/camera-dashboard.sh start 重试。' >&2
     exit 1
   fi

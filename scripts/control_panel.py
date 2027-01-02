@@ -271,6 +271,8 @@ class Console(W.QMainWindow):
 
     def reload_config(self):
         self.mode = None
+        self.live_preview = False
+        self.preview_stamp = 0
         try:
             cfg = yaml.safe_load(CONFIG.read_text())
             mode = cfg['fusion'].get('input_mode', 'camera_lidar')
@@ -284,6 +286,11 @@ class Console(W.QMainWindow):
                 self.flags[2].setChecked(False)
             self.subtitle.setText('启动配置    /    '+(str(loc.get('mode', '')).upper()+' 定位' if lidar else '无线电优先'))
             self.note('配置', f'{title}   ·   {mode}   ·   et3.yaml')
+            self.live_preview = lidar and cfg.get('dashboard', {}).get('minimap', {}).get('source') == 'live_cloud'
+            if self.live_preview:
+                self.banner.pixmap = None
+                self.refresh_preview()
+                return
             path = CONFIG.parent.parent / loc.get('gicp_map_pcd', 'config/RM2026.pcd')
             self.banner.pixmap, count = point_cloud(path)
             self.banner.caption = f'静态地图   /   {path.name}    ·    {count:,} 点'
@@ -373,7 +380,25 @@ class Console(W.QMainWindow):
             self.lines.clear()
         self.text.clear()
 
+    def refresh_preview(self):
+        path = LOGS / 'live/et3_preview.npy'
+        try:
+            stamp = path.stat().st_mtime
+            if abs(time.time() - stamp) > 1.0:
+                raise ValueError('stale')
+            if stamp == self.preview_stamp:
+                return
+            self.banner.pixmap, count = point_cloud(path)
+            self.banner.caption = f'ET3 实时点云    ·    抽样 {count:,} 点'
+            self.preview_stamp = stamp
+        except (OSError, ValueError, EOFError, IndexError):
+            self.banner.pixmap = None
+            self.banner.caption = '等待 ET3 实时点云    ·    请启动链路和融合监控'
+        self.banner.update()
+
     def tick(self):
+        if self.live_preview and self.stack.currentIndex() == 0:
+            self.refresh_preview()
         self.clock.setText(datetime.now().strftime('%Y.%m.%d    %H:%M:%S'))
         if self.process:
             self.task.setText(f'{self.current}   {time.monotonic()-self.started:.1f} s')

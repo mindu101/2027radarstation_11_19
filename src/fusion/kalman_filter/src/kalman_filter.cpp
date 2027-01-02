@@ -5,6 +5,7 @@
 //   否则相机或激光雷达有效 -> 使用相机+激光雷达滤波位置（只有相机时为相机位置）；
 //   全部无效 -> 不输出。
 #include "kalman_filter.hpp"
+#include "assignment.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,21 +24,6 @@ namespace et3_fusion {
 namespace {
 
 constexpr double kTimeEpsilon = 1e-6;
-
-int majority_vote(const std::deque<int>& votes) {
-    int counts[12] = {0};
-    for (const int id : votes)
-        if (id >= 0 && id < 12) ++counts[id];
-    int best_id = -1;
-    int best_count = 0;
-    for (int id = 0; id < 12; ++id) {
-        if (counts[id] > best_count) {
-            best_count = counts[id];
-            best_id = id;
-        }
-    }
-    return best_id;
-}
 
 std_msgs::ColorRGBA source_color(uint8_t source) {
     std_msgs::ColorRGBA color;
@@ -123,6 +109,8 @@ void FusionNode::load_parameters(const ros::NodeHandle& private_handle) {
     read_double("lidar_camera_time_window_seconds",
                 parameters_.lidar_camera_time_window_seconds);
     read_double("lidar_camera_gate_meters", parameters_.lidar_camera_gate_meters);
+    read_double("association_hold_seconds", parameters_.association_hold_seconds);
+    read_double("association_switch_penalty_meters", parameters_.association_switch_penalty_meters);
     read_int("association_history_length", parameters_.association_history_length);
 
     read_double("process_noise_position", parameters_.process_noise_position);
@@ -158,6 +146,16 @@ void FusionNode::load_parameters(const ros::NodeHandle& private_handle) {
     if (!(parameters_.publish_period_seconds > 0.0)
         || !(parameters_.lidar_camera_time_window_seconds >= 0.0))
         throw std::runtime_error("融合时间参数必须为正数");
+
+    if (parameters_.association_history_length < 1 || !(parameters_.lidar_camera_gate_meters > 0)
+        || !(parameters_.association_hold_seconds >= 0)
+        || !(parameters_.association_switch_penalty_meters >= 0)
+        || !(parameters_.maximum_prediction_interval_seconds > 0)
+        || !(parameters_.camera_measurement_variance > 0) || !(parameters_.lidar_measurement_variance > 0)
+        || !(parameters_.radio_measurement_variance > 0) || !(parameters_.initial_position_variance > 0)
+        || !(parameters_.initial_velocity_variance > 0) || !(parameters_.process_noise_position >= 0)
+        || !(parameters_.process_noise_velocity >= 0))
+        throw std::runtime_error("融合历史长度、关联门限或滤波方差无效");
 
     ROS_INFO_STREAM("fusion: mode " << parameters_.input_mode
                                      << ", radio timeout "
@@ -233,128 +231,146 @@ void FusionNode::update_source(SourceObservation& observation, const Eigen::Vect
     observation.consecutive_missed_frames = 0;
 }
 
+bool FusionNode::update_vision(TargetFusionState& target, const Eigen::Vector2d& position,
+                               double stamp, double variance) {
+    if (target.vision_filter)
+        return target.vision_filter->update(position, stamp, variance);
+    target.vision_filter = std::make_unique<TargetFilter>(position, stamp, filter_parameters(variance));
+    return true;
+}
+
 void FusionNode::camera_callback(
     const et3_vision_interface::CameraObservationArray::ConstPtr& message) {
     const double stamp = message->header.stamp.toSec();
-    if (stamp <= 0.0) return;
-    for (auto& target : targets_)
-        count_miss(target.camera, parameters_.camera_maximum_missed_frames);
+    if (stamp <= last_camera_frame_ || (!message->header.frame_id.empty()
+        && message->header.frame_id != parameters_.map_frame)) return;
+    last_camera_frame_ = stamp;
 
-    for (const auto& observation : message->observations) {
-        if (!observation.position_valid) continue;
-        const int target_id = target_id_for(observation.side, observation.robot_id);
-        if (target_id < 0) continue;
-        const Eigen::Vector2d position(observation.x_m, observation.y_m);
-        if (!position.allFinite()) continue;
-        TargetFusionState& target = targets_[target_id];
-        update_source(target.camera, position, stamp);
-        if (!target.vision_filter) {
-            target.vision_filter = std::make_unique<TargetFilter>(
-                position, stamp, filter_parameters(parameters_.camera_measurement_variance));
-        } else {
-            target.vision_filter->update(position, stamp, parameters_.camera_measurement_variance);
-        }
+    // 同一帧同一身份只保留一次观测，优先选择装甲识别和检测置信度高的组合。
+    std::array<const et3_vision_interface::CameraObservation*, 12> best{};
+    auto score = [](const auto& obs) {
+        return std::make_pair(obs.class_confidence, obs.confidence);
+    };
+    for (const auto& obs : message->observations) {
+        const int slot = target_id_for(obs.side, obs.robot_id);
+        if (slot < 0 || !obs.position_valid || !std::isfinite(obs.x_m) || !std::isfinite(obs.y_m)
+            || !std::isfinite(obs.confidence) || !std::isfinite(obs.class_confidence)) continue;
+        if (!best[slot] || score(obs) > score(*best[slot])) best[slot] = &obs;
     }
-}
-
-void FusionNode::associate_lidar_track(LidarAssociationState& association,
-                                       double observation_time,
-                                       const Eigen::Vector2d& position) {
-    association.history.emplace_back(observation_time, position);
-    while (static_cast<int>(association.history.size()) > parameters_.association_history_length)
-        association.history.pop_front();
+    for (int slot = 0; slot < 12; ++slot) {
+        auto& target = targets_[slot];
+        if (!best[slot]) {
+            count_miss(target.camera, parameters_.camera_maximum_missed_frames);
+            continue;
+        }
+        const Eigen::Vector2d position(best[slot]->x_m, best[slot]->y_m);
+        if (!update_vision(target, position, stamp, parameters_.camera_measurement_variance)) continue;
+        update_source(target.camera, position, stamp);
+        target.camera_history.push_back(target.camera);
+        if (static_cast<int>(target.camera_history.size()) > parameters_.association_history_length)
+            target.camera_history.pop_front();
+    }
 }
 
 void FusionNode::lidar_callback(const et3_radar_msgs::TargetStateArray::ConstPtr& message) {
     const double frame_time = message->header.stamp.toSec();
-    if (frame_time <= 0.0) return;
-    std::array<bool, 12> updated_slots{};
-
+    if (frame_time <= last_lidar_frame_ || (!message->header.frame_id.empty()
+        && message->header.frame_id != parameters_.map_frame)) return;
+    last_lidar_frame_ = frame_time;
+    struct Measurement {
+        uint32_t id;
+        double stamp;
+        Eigen::Vector2d position;
+    };
+    std::map<uint32_t, Measurement> unique;
     for (const auto& track : message->targets) {
-        const double observation_time =
-            track.last_seen.toSec() > 0.0 ? track.last_seen.toSec() : frame_time;
+        const double stamp = track.last_seen.isZero() ? frame_time : track.last_seen.toSec();
         const Eigen::Vector2d position(track.position.x, track.position.y);
-        if (!position.allFinite()) continue;
-        LidarAssociationState& association = lidar_associations_[track.id];
-        associate_lidar_track(association, observation_time, position);
+        if (track.predicted || !position.allFinite() || stamp > frame_time + kTimeEpsilon
+            || frame_time - stamp > parameters_.lidar_observation_timeout_seconds) continue;
+        const auto old = last_seen_by_track_.find(track.id);
+        if (old != last_seen_by_track_.end() && stamp <= old->second + kTimeEpsilon) continue;
+        const auto entry = unique.find(track.id);
+        if (entry == unique.end() || stamp > entry->second.stamp)
+            unique[track.id] = {track.id, stamp, position};
+    }
+    std::vector<Measurement> tracks;
+    for (const auto& entry : unique) {
+        tracks.push_back(entry.second);
+        last_seen_by_track_[entry.first] = entry.second.stamp;
+    }
+    for (auto it = last_seen_by_track_.begin(); it != last_seen_by_track_.end();) {
+        if (frame_time - it->second > parameters_.lidar_observation_timeout_seconds)
+            it = last_seen_by_track_.erase(it);
+        else ++it;
+    }
 
-        // 相机目标槽 -> 激光雷达轨迹的 ID 投票，对应 T-DT 的 radar_match。
-        // 同时落入距离门限的多个相机槽中，必须投给空间距离最近的那个；
-        // 不能按槽号从小到大先到先得，否则两车靠近时会受编号顺序影响。
-        int nearest_target_id = -1;
-        double nearest_distance = parameters_.lidar_camera_gate_meters;
-        for (int target_id = 0; target_id < 12; ++target_id) {
-            const SourceObservation& camera = targets_[target_id].camera;
-            if (!camera.valid) continue;
-            if (std::abs(camera.observation_time_seconds - observation_time)
-                > parameters_.lidar_camera_time_window_seconds)
-                continue;
-            // 用轨迹历史里最接近相机时刻的点做位置门限，避免只在最新帧比较。
-            const auto& history = association.history;
-            double best_difference = parameters_.lidar_camera_time_window_seconds;
-            bool found = false;
-            Eigen::Vector2d closest = Eigen::Vector2d::Zero();
-            for (const auto& entry : history) {
-                const double difference = std::abs(entry.first - camera.observation_time_seconds);
-                if (difference <= best_difference) {
-                    best_difference = difference;
-                    closest = entry.second;
-                    found = true;
+    // 以雷达实测时刻查找相机历史。先匹配门内观测，再允许短时遮挡的原轨迹延续。
+    // 各行均有空位，门外轨迹永远比空位代价高。按轨迹 ID 排序使平局可复现。
+    const int n = tracks.size();
+    constexpr double unmatched = 1000.0;
+    std::vector<std::vector<double>> costs(12, std::vector<double>(n + 12, unmatched));
+    for (int slot = 0; slot < 12; ++slot) {
+        auto& target = targets_[slot];
+        if (frame_time - target.lidar.observation_time_seconds > parameters_.association_hold_seconds)
+            target.lidar_id.reset();
+        for (int j = 0; j < n; ++j) {
+            const auto& track = tracks[j];
+            double& cost = costs[slot][j];
+            cost = 2 * unmatched;
+            if (track.stamp <= target.lidar.observation_time_seconds + kTimeEpsilon) continue;
+            const bool same_id = target.lidar_id == track.id;
+            const SourceObservation* nearest = nullptr;
+            double dt = parameters_.lidar_camera_time_window_seconds;
+            if (target.camera.valid && frame_time - target.camera.observation_time_seconds
+                                       <= parameters_.camera_observation_timeout_seconds) {
+                for (const auto& sample : target.camera_history) {
+                    const double diff = std::abs(sample.observation_time_seconds - track.stamp);
+                    if (diff <= dt) {
+                        dt = diff;
+                        nearest = &sample;
+                    }
                 }
             }
-            if (!found) continue;
-            const double distance = (closest - camera.position).norm();
-            if (distance <= nearest_distance) {
-                nearest_distance = distance;
-                nearest_target_id = target_id;
+            if (!nearest) {
+                if (same_id && frame_time - target.camera.observation_time_seconds
+                               <= parameters_.association_hold_seconds) cost = unmatched - 1.0;
+                continue;
+            }
+            const double distance = (track.position - nearest->position).norm();
+            if (distance > parameters_.lidar_camera_gate_meters) continue;
+            const double penalty = target.lidar_id && !same_id
+                                   ? parameters_.association_switch_penalty_meters : 0.0;
+            cost = (distance + penalty) / (parameters_.lidar_camera_gate_meters
+                                            + parameters_.association_switch_penalty_meters);
+        }
+    }
+    const auto assigned = minimum_cost_assignment(costs);
+    for (int slot = 0; slot < 12; ++slot) {
+        auto& target = targets_[slot];
+        const int j = assigned[slot];
+        if (j >= n || costs[slot][j] >= unmatched) {
+            count_miss(target.lidar, parameters_.lidar_maximum_missed_frames);
+            continue;
+        }
+        const auto& track = tracks[j];
+        if (!update_vision(target, track.position, track.stamp, parameters_.lidar_measurement_variance))
+            continue;
+        for (auto& other : targets_) {
+            if (&other != &target && other.lidar_id == track.id) {
+                other.lidar_id.reset();
+                other.lidar.valid = false;
             }
         }
-        if (nearest_target_id >= 0) {
-            association.target_id_votes.push_back(nearest_target_id);
-        }
-        while (static_cast<int>(association.target_id_votes.size())
-               > parameters_.association_history_length)
-            association.target_id_votes.pop_front();
-        association.target_id = majority_vote(association.target_id_votes);
-
-        if (association.target_id < 0 || association.target_id >= 12) continue;
-        TargetFusionState& target = targets_[association.target_id];
-        const double previous_time = target.lidar.observation_time_seconds;
-        const bool duplicate_measurement =
-            target.lidar.valid && observation_time <= previous_time + kTimeEpsilon;
-        update_source(target.lidar, position, observation_time);
-        updated_slots[association.target_id] = true;
-        // 同一条 held 观测可能被重复发布；时间未推进时只刷新命中状态，不重复更新滤波器。
-        if (duplicate_measurement) continue;
-        if (!target.vision_filter) {
-            target.vision_filter = std::make_unique<TargetFilter>(
-                position, observation_time,
-                filter_parameters(parameters_.lidar_measurement_variance));
-        } else {
-            target.vision_filter->update(position, observation_time,
-                                         parameters_.lidar_measurement_variance);
-        }
-    }
-
-    for (int target_id = 0; target_id < 12; ++target_id) {
-        if (updated_slots[target_id]) continue;
-        count_miss(targets_[target_id].lidar, parameters_.lidar_maximum_missed_frames);
-    }
-
-    // 清理长时间未出现的轨迹关联，避免 map 无界增长。
-    const double association_timeout = std::max(1.0, parameters_.lidar_observation_timeout_seconds);
-    for (auto iterator = lidar_associations_.begin(); iterator != lidar_associations_.end();) {
-        const bool stale =
-            iterator->second.history.empty()
-            || frame_time - iterator->second.history.back().first
-                   > std::max(20.0, association_timeout * 10.0);
-        iterator = stale ? lidar_associations_.erase(iterator) : std::next(iterator);
+        target.lidar_id = track.id;
+        update_source(target.lidar, track.position, track.stamp);
     }
 }
 
 void FusionNode::radio_callback(const et3_radio_interface::Position::ConstPtr& message) {
     const double stamp = message->header.stamp.toSec();
-    if (stamp <= 0.0) return;
+    if (stamp <= last_radio_frame_) return;
+    last_radio_frame_ = stamp;
     if (self_color_ != 0 && self_color_ != 2) {
         ROS_WARN_THROTTLE(5.0, "尚未收到己方颜色，无线电位置暂不参与融合");
         return;

@@ -36,6 +36,7 @@ def main():
     lock = threading.Lock()
     stats = {}
     errors = []
+    driver = config["localization"].get("expected_publisher", "/scan_frame")
     subscribers = []
 
     def receive(message, topic, expected_frame=None):
@@ -50,6 +51,16 @@ def main():
                     )
                     return
             if checking_raw_cloud:
+                publisher = (message._connection_header or {}).get('callerid')
+                if driver and publisher != driver:
+                    errors.append(f'忽略点云发布者 {publisher}，期待 {driver}')
+                    return
+                stamp = message.header.stamp.to_sec()
+                if abs(rospy.Time.now().to_sec() - stamp) > 1.0:
+                    errors.append('驱动点云时间戳与本机相差超过 1 秒')
+                    return
+                if stamp <= stats.get(topic, {}).get('stamp', 0):
+                    return
                 try:
                     points = point_cloud2.read_points(
                         message, field_names=('x', 'y', 'z'), skip_nans=True
@@ -68,6 +79,8 @@ def main():
             now = time.monotonic()
             item = stats.setdefault(topic, {'count': 0, 'first': now})
             item.update(count=item['count']+1, last=now)
+            if checking_raw_cloud:
+                item.update(stamp=stamp, publisher=publisher)
             if hasattr(message, 'width'):
                 item['points'] = message.width*message.height
             elif isinstance(message, Bool):
@@ -78,7 +91,8 @@ def main():
     if checking_raw_cloud:
         topics = [(config['localization']['input_topic'], PointCloud2, config['lidar_frame'])]
     else:
-        topics = [('/radar/background_ready', Bool, None),
+        topics = [('/radar/cloud_map', PointCloud2, config['map_frame']),
+                  ('/radar/background_ready', Bool, None),
                   ('/radar/foreground/high_cloud', PointCloud2, config['map_frame']),
                   ('/radar/foreground/low_cloud', PointCloud2, config['map_frame']),
                   ('/radar/tracks', TargetStateArray, config['map_frame'])]
@@ -87,7 +101,7 @@ def main():
         def on_message(message, topic=topic, expected_frame=expected_frame):
             receive(message, topic, expected_frame)
 
-        subscriber = rospy.Subscriber(topic, message_type, on_message, queue_size=2)
+        subscriber = rospy.Subscriber(topic, message_type, on_message, queue_size=2, buff_size=4*1024*1024)
         subscribers.append(subscriber)
     request_publisher = None
     if checking_raw_cloud:
@@ -108,6 +122,7 @@ def main():
                 tracks = snapshot.get('/radar/tracks', {})
                 ready = (
                     background_ready.get('ready', False)
+                    and snapshot.get('/radar/cloud_map', {}).get('count', 0) >= 5
                     and high_cloud.get('count', 0) >= 5
                     and low_cloud.get('count', 0) >= 2
                     and tracks.get('count', 0) >= 2
@@ -117,6 +132,8 @@ def main():
                     sample_seconds = item['last'] - item['first']
                     frequency_hz = (item['count'] - 1) / sample_seconds if sample_seconds > 0 else 0
                     summary = f"{topic}: {item['count']} 帧, {frequency_hz:.2f} Hz"
+                    if 'publisher' in item:
+                        summary += f", 发布者 {item['publisher']}"
                     if 'points' in item:
                         summary += f", {item['points']} 点/帧"
                     if 'targets' in item:

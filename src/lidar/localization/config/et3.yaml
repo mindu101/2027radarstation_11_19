@@ -80,6 +80,7 @@ min_range: 0.1               # 盲区半径，米；三维直线距离小于该�
 # =============================================================================
 localization:
   input_topic: /ws_points_raw       # 输入点云话题
+  expected_publisher: /scan_frame  # 实机只接收 ET3 驱动，独立回放时显式置空
   mode: gicp                        # fixed | external | gicp
 
   # ---- fixed 模式 ----
@@ -104,7 +105,7 @@ localization:
   # 可选 background_source：live | map_pcd
   #   live     配准成功后用实时扫描累积 background_duration 秒建立背景
   #   map_pcd  启动时直接加载 background_pcd 作为背景，跳过实时采集（T-DT 做法）
-  background_source: map_pcd
+  background_source: live
   background_pcd: config/RM2026.pcd  # map_pcd 模式的场地点云；相对路径同上
   background_duration: 4.0        # [仅 live] 累积时长，秒；期间场地应尽量空置
   background_min_frames: 5        # [仅 live] 最少累积帧数
@@ -206,9 +207,11 @@ fusion:
   lidar_maximum_missed_frames: 5
 
   # 雷达轨迹与相机目标的关联
-  lidar_camera_time_window_seconds: 1.0
+  lidar_camera_time_window_seconds: 0.25  # 比较相机历史和雷达 last_seen 的最大时间差
   lidar_camera_gate_meters: 0.9
-  association_history_length: 20
+  association_history_length: 40         # 每槽相机历史与滤波回放缓存条数
+  association_hold_seconds: 1.5          # 无相机匹配时允许同一雷达 ID 延续的秒数
+  association_switch_penalty_meters: 0.10  # 换轨代价，门限仍按实际距离判定
 
   # 恒速模型滤波参数
   process_noise_position: 10.0           # m²/s
@@ -218,7 +221,7 @@ fusion:
   camera_measurement_variance: 1.0       # m²
   lidar_measurement_variance: 0.25       # m²
   radio_measurement_variance: 0.25       # m²
-  maximum_prediction_interval_seconds: 0.5  # 单次预测时间上限，秒
+  maximum_prediction_interval_seconds: 0.5  # 量测间隔超过此值则重置滤波，秒
 
   # 己方颜色与官方赛场 -> map 的变换
   default_self_color: -1                 # -1 未知 | 0 蓝 | 2 红
@@ -305,7 +308,8 @@ referee_link:
 # =============================================================================
 # [dashboard] 控制：宿主机 Qt 相机监控界面右侧显示内容
 #   读取：scripts/camera_dashboard.py 直接读取本段（不注册 ROS 参数）
-#   可选 minimap.source：pcd_map | camera_frame | field_image
+#   可选 minimap.source：live_cloud | pcd_map | camera_frame | field_image
+#     live_cloud    实时 ET3 扫描（map 坐标），断流清空，不加载 PCD
 #     pcd_map       渲染 GICP 场地 PCD，红=LiDAR 轨迹，绿=相机检测
 #     camera_frame  显示最新 .logs/camera/frame-*.jpg
 #     field_image   显示 field.jpg + 融合叠加
@@ -313,11 +317,13 @@ referee_link:
 # =============================================================================
 dashboard:
   minimap:
-    source: pcd_map
+    source: live_cloud
     pcd_path: ""                   # 留空则用 localization.gicp_map_pcd
     field_image: field.jpg
   lidar:
     track_topic: /radar/tracks
+    cloud_topic: /radar/cloud_map
+    cloud_timeout_seconds: 1.0     # 点云过期清屏，恢复后重新计算视野
   camera:
     state_file: .logs/camera/state.json
     frame_dir: .logs/camera

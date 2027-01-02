@@ -32,7 +32,7 @@ ROS 1 Noetic 雷达站工程：激光雷达感知、宿主海康相机检测、�
 | 链路模式切换 | 已实现 | `et3.yaml` 的 `fusion.input_mode: camera_lidar / camera_radio`；`start.sh` 自动选择 |
 | 相机+无线电模式 | 已实现 | 无雷达链路；无线电优先，相机回退；`camera_radio.launch` |
 | RViz 显示 | 已实现 | 激光雷达、相机观测、融合结果标记 |
-| Qt 相机+融合监控界面 | 已实现 | `camera-dashboard.sh`；右侧可配 `pcd_map`（红=LiDAR 轨迹，绿=相机检测）/ `camera_frame` / `field_image`；PCD 取自 `et3.yaml` 的 `localization.gicp_map_pcd` |
+| Qt 相机+融合监控界面 | 已实现 | `camera-dashboard.sh`；右侧默认显示 `live_cloud` 实时扫描，可选 `pcd_map` / `camera_frame` / `field_image` |
 | 裁判 `0x0305` 小地图上报 | 已实现 | 从融合结果反变换到官方赛场坐标；精确字节测试通过 |
 | 裁判下行与比赛状态 | 已实现 | `referee_link` 解析 `0x0001/0002/0003/0104/0105/0201/020C/020E/0301`，发布 `RefereeState` |
 | 自主决策与主动指令 | 已实现 | 易伤/密码/装甲加固决策，发送 `0x0121`、`0x0297`；伪串口回归通过 |
@@ -129,7 +129,7 @@ docker/                        # compose 与串口挂载
 ```
 
 > 静态背景 `/radar/background` 由 `et3.yaml` 的 `localization.background_source` 决定：
-> `live` 在配准成功后用实时扫描现场采集 `background_duration` 秒（默认 4 s）；
+> 默认 `live` 在配准成功后用实时扫描现场采集 `background_duration` 秒（默认 4 s）；
 > `map_pcd` 直接加载 `background_pcd`（默认与 GICP 相同的 `config/RM2026.pcd`）作为背景。
 > `live` 模式的背景和 GICP 地图不是同一个点云。
 
@@ -139,7 +139,7 @@ docker/                        # compose 与串口挂载
 
 桌面用户可执行 `./control.sh` 打开统一控制台，或用 `./control.sh --install` 安装当前用户的应用菜单入口。启动、建图、标定、检查、日志与耗时统计见 [控制台使用说明](RUN2.md#0-桌面控制台)。按 F12 可以保存当前控制台截图。
 
-详见 [RUN.md](RUN.md)；脚本速查、采图 PCD 导入和后续处理见 [RUN2.md](RUN2.md)。最短流程：
+脚本速查、采图 PCD 导入和后续处理见 [RUN2.md](RUN2.md)。最短流程：
 
 ```bash
 cd /home/mindu/ET3_CA016
@@ -163,7 +163,7 @@ cd /home/mindu/ET3_CA016
 当前 `et3.yaml` 的 `localization.mode` 为 `gicp`，`gicp_map_pcd` 指向已替换的 `config/RM2026.pcd`；
 原图与旧配置备份在 `src/lidar/localization/config/backup/`。
 
-默认启动 RViz 和 Qt 监控界面；`stop` 同时关闭监控界面。
+开机时保持雷达静止，目标区清空到背景采集完成（GICP 配准后约 4 秒）。`./start.sh` 默认启动 RViz 和 Qt 监控界面，`stop` 同时关闭监控界面。只看雷达时用 `./start.sh --no-camera`。
 
 常用选项：
 
@@ -230,9 +230,11 @@ fusion:
 ./scripts/camera-dashboard.sh start|stop|status
 ```
 
-相机监控界面的右侧面板默认渲染当前 GICP PCD 地图（`pcd_map`）：
-红色是 `/radar/tracks` 的 LiDAR 轨迹，绿色是 `state.json` 的相机检测位置；
-可在 `et3.yaml` 的 `dashboard.minimap.source` 改成 `camera_frame` 或 `field_image`。
+监控右侧默认显示 ET3 的实时扫描（`dashboard.minimap.source: live_cloud`）。驱动 `/scan_frame` 输出 `/ws_points_raw`，定位节点剔除无效回波和盲区点，将每帧转换到 `map` 后发布 `/radar/cloud_map`。RViz 和监控读取相同的扫描。点云过期 1 秒后监控清屏，重新收到新帧后恢复。红点是雷达轨迹，绿点是相机检测，黄圈是融合目标。控制台总览读取监控窗口生成的抽样预览。
+
+`pcd_map` 保留静态地图查看功能，也可以切换到 `camera_frame` 或 `field_image`。在 `camera_radio` 模式，`live_cloud` 自动切换到场地图。测试用 `/qa/raw` 与实机话题分离。
+
+**融合关联**。同帧同编号的相机观测只取一条，先比较装甲分类置信度，再比较车辆检测置信度。按雷达轨迹的 `last_seen` 查相机历史，默认时间差不超过 0.25 秒、距离不超过 0.9 米。匈牙利算法进行一对一分配，换轨代价为 0.10 米。短时失去相机时允许沿用原轨迹，仍受观测超时和漏检次数限制。滤波器缓存最近 40 次量测，迟到量测按时间插入并重算后续状态，重复的 `last_seen` 不会再次更新。无线电优先级不变。这些参数是起始值，需根据现场同步误差与标定质量验证。
 
 两个串口：
 
@@ -473,7 +475,7 @@ set -o pipefail
 - 相机桥空场冷启动、四格阵营映射、共有类别 254、`class_id=-1` 混合帧、观测时间戳过期；
 - 实机海康空场运行：`state.json` 持续更新、观测时间保持 0、桥连续发布空数组；
 - 双频确认在 KF 开启/关闭/省略三种配置下都只确认一条轨迹；
-- 融合跨源投票选择空间最近的相机槽；
+- 跨源一对一匹配、同帧重复身份、延迟到达与按序到达的一致性、旧帧去重；
 - 雷达内部 KF 开启/关闭两种模式都能确认并发布轨迹；
 - 相机桥类别映射与快照超时；
 - 融合优先级、来源超时、连续漏检帧数；

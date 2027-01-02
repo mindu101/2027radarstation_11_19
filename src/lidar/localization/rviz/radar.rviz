@@ -24,8 +24,20 @@ Visualization Manager:
       Show Names: true
       Show Axes: true
     - Class: rviz/PointCloud2
-      Name: Frozen background
+      Name: ET3 live scan
       Enabled: true
+      Topic: /radar/cloud_map
+      Queue Size: 1
+      Decay Time: 0.2
+      Color Transformer: AxisColor
+      Axis: Z
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 2
+      Value: true
+    - Class: rviz/PointCloud2
+      Name: Frozen background
+      Enabled: false
       Topic: /radar/background
       Queue Size: 1
       Color Transformer: FlatColor
@@ -33,7 +45,7 @@ Visualization Manager:
       Position Transformer: XYZ
       Style: Points
       Size (Pixels): 2
-      Value: true
+      Value: false
     - Class: rviz/PointCloud2
       Name: Full range 10Hz foreground
       Enabled: true
@@ -71,6 +83,10 @@ Visualization Manager:
       Enabled: true
       Marker Topic: /radar/markers/tracks
       Queue Size: 10
+    - Class: rviz/MarkerArray
+      Name: Fused targets
+      Enabled: true
+      Marker Topic: /radar/fusion/markers
   Views:
     Current:
       Class: rviz/Orbit

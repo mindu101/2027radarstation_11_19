@@ -4,7 +4,7 @@
 容器内运行：读取宿主相机流程写出的 .logs/camera/state.json 和 frame-*.jpg，
 订阅 /radar/fusion/targets，在同一个窗口显示：
   - 相机画面与检测框（track_id / class_id / 地图位置）
-  - 场地小地图（field.jpg）与融合位置
+  - ET3 实时点云、雷达轨迹、相机检测和融合位置（可切换静态底图）
   - 相机与融合链路状态
 
 不依赖 cv2：图像用 QPixmap 加载，框用 QPainter 绘制。
@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 from pcd_io import read_pcd_xyz
+from live_cloud import cloud_xyz
+from sensor_msgs.msg import PointCloud2
 import rospy
 try:
     from et3_vision_interface.msg import FusionTargetArray
@@ -83,9 +85,16 @@ GLOBAL_CFG = load_yaml(GLOBAL_CONFIG)
 DASHBOARD_CFG = GLOBAL_CFG.get("dashboard", {}) or {}
 MINIMAP_CFG = DASHBOARD_CFG.get("minimap", {}) or {}
 MINIMAP_SOURCE = str(MINIMAP_CFG.get("source", "field_image")).strip().lower()
-if MINIMAP_SOURCE not in ("field_image", "camera_frame", "pcd_map"):
+CLOUD_MODES = ("live_cloud", "pcd_map")
+if MINIMAP_SOURCE == "live_cloud" and GLOBAL_CFG.get("fusion", {}).get("input_mode") == "camera_radio":
+    MINIMAP_SOURCE = "field_image"
+if MINIMAP_SOURCE not in ("field_image", "camera_frame", *CLOUD_MODES):
     MINIMAP_SOURCE = "field_image"
 LIDAR_CFG = DASHBOARD_CFG.get("lidar", {}) or {}
+CLOUD_TOPIC = str(LIDAR_CFG.get("cloud_topic", "/radar/cloud_map"))
+CLOUD_TIMEOUT = float(LIDAR_CFG.get("cloud_timeout_seconds", 1.0))
+MAP_FRAME = GLOBAL_CFG.get("map_frame", "map")
+PREVIEW = PROJECT / ".logs/live/et3_preview.npy"
 LIDAR_TRACK_TOPIC = str(LIDAR_CFG.get("track_topic", "/radar/tracks"))
 
 
@@ -152,6 +161,11 @@ def render_pcd_map(path, max_dimension=1400):
     points = read_pcd_xyz(path)
     if len(points) == 0:
         raise ValueError("empty PCD: %s" % path)
+    return render_cloud(points, max_dimension, live=False)
+
+
+def render_cloud(points, max_dimension=900, bounds=None, live=True):
+    """共用同一投影绘制实时扫描和静态地图，实时模式只扩展视野以避免画面跳动。"""
     x = points[:, 0]
     y = points[:, 1]
     z = points[:, 2]
@@ -163,6 +177,9 @@ def render_pcd_map(path, max_dimension=1400):
     x_max += pad_x
     y_min -= pad_y
     y_max += pad_y
+    if bounds is not None:
+        x_min, x_max = min(bounds[0], x_min), max(bounds[1], x_max)
+        y_min, y_max = min(bounds[2], y_min), max(bounds[3], y_max)
     dx = max(x_max - x_min, 1e-6)
     dy = max(y_max - y_min, 1e-6)
     if dx >= dy:
@@ -187,12 +204,14 @@ def render_pcd_map(path, max_dimension=1400):
         if high - low < 1e-6:
             high = low + 1.0
         ratio = np.clip((values - low) / (high - low), 0.0, 1.0)
-        # Muted blue-gray palette so red/green target dots stand out.
-        low_color = np.array([58, 76, 104], dtype=np.float64)
-        high_color = np.array([190, 205, 225], dtype=np.float64)
+        low_color = np.array([54, 115, 174] if live else [58, 76, 104], dtype=np.float32)
+        high_color = np.array([167, 242, 250] if live else [190, 205, 225], dtype=np.float32)
         colors = (low_color[None, :] +
                   ratio[:, None] * (high_color - low_color)[None, :]).astype(np.uint8)
         image[pixel_y, pixel_x] = colors
+        if live:
+            image[np.minimum(pixel_y + 1, height - 1), pixel_x] = colors
+            image[pixel_y, np.minimum(pixel_x + 1, width - 1)] = colors
     qimage = QtGui.QImage(image.data, width, height, image.strides[0],
                           QtGui.QImage.Format_RGB888).copy()
     return QtGui.QPixmap.fromImage(qimage), (x_min, x_max, y_min, y_max)
@@ -294,7 +313,7 @@ class MinimapView(QtWidgets.QWidget):
     def __init__(self, source="field_image"):
         super().__init__()
         self.setMinimumSize(460, 360)
-        self.source = (source if source in ("field_image", "camera_frame", "pcd_map")
+        self.source = (source if source in ("field_image", "camera_frame", *CLOUD_MODES)
                        else "field_image")
         self.field_pixmap = (QtGui.QPixmap(str(FIELD_IMAGE))
                              if self.source == "field_image" else QtGui.QPixmap())
@@ -318,7 +337,7 @@ class MinimapView(QtWidgets.QWidget):
         self.update()
 
     def set_pcd_map(self, pixmap, bounds, label=""):
-        if self.source != "pcd_map":
+        if self.source not in CLOUD_MODES:
             return
         self.pcd_pixmap = pixmap
         self.pcd_bounds = bounds
@@ -343,7 +362,7 @@ class MinimapView(QtWidgets.QWidget):
     def _active_pixmap(self):
         if self.source == "camera_frame":
             return self.camera_pixmap
-        if self.source == "pcd_map":
+        if self.source in CLOUD_MODES:
             return self.pcd_pixmap
         return self.field_pixmap
 
@@ -393,18 +412,19 @@ class MinimapView(QtWidgets.QWidget):
             painter.end()
             return
 
-        if self.source == "pcd_map":
+        if self.source in CLOUD_MODES:
             if self.pcd_pixmap is not None and not self.pcd_pixmap.isNull():
                 painter.drawPixmap(rect, self.pcd_pixmap)
             else:
                 painter.setPen(QtGui.QColor("#8a93a5"))
                 painter.drawText(self.rect(), QtCore.Qt.AlignCenter,
-                                 "PCD map not available\n"
-                                 "set dashboard.minimap.pcd_path or\n"
-                                 "localization.gicp_map_pcd in et3.yaml")
+                                 ("Waiting for ET3 scans...\n" + CLOUD_TOPIC)
+                                 if self.source == "live_cloud" else "PCD map not available")
             painter.setPen(QtGui.QPen(QtGui.QColor("#3b4352"), 1))
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
             self._draw_pcd_targets(painter)
+            if self.pcd_bounds:
+                self._draw_fusion_targets(painter)
             self._draw_camera_count(painter, rect)
             painter.end()
             return
@@ -503,7 +523,7 @@ class MinimapView(QtWidgets.QWidget):
                 parts.append(f"{counts[key]} {label}")
         if first_outside is not None:
             x, y = first_outside
-            parts.append(f"{counts['outside']} outside PCD (e.g. {x:.1f}, {y:.1f} m)")
+            parts.append(f"{counts['outside']} outside view (e.g. {x:.1f}, {y:.1f} m)")
         return "  |  ".join(parts)
 
     def _inside_pcd(self, x_m, y_m):
@@ -578,6 +598,9 @@ class MinimapView(QtWidgets.QWidget):
                              QtCore.QPointF(point.x(), point.y() + 7))
 
     def _draw_fusion_targets(self, painter):
+        cloud = self.source in CLOUD_MODES
+        inside = self._inside_pcd if cloud else self._inside
+        project = self._to_widget_pcd if cloud else self._to_widget
         font = QtGui.QFont(painter.font())
         font.setPointSize(9)
         font.setBold(True)
@@ -586,22 +609,27 @@ class MinimapView(QtWidgets.QWidget):
             if not bool(getattr(target, "valid", False)):
                 continue
             x_m, y_m = float(target.x_m), float(target.y_m)
-            if not self._inside(x_m, y_m):
+            if not inside(x_m, y_m):
                 continue
-            point = self._to_widget(x_m, y_m)
+            point = project(x_m, y_m)
             source = int(getattr(target, "source", 0))
             color = SOURCE_COLORS.get(source, QtGui.QColor("#ffffff"))
             painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.5))
-            painter.setBrush(QtGui.QBrush(color))
-            painter.drawEllipse(point, 8, 8)
+            if cloud:
+                painter.setPen(QtGui.QPen(QtGui.QColor("#ffd65b"), 2))
+                painter.setBrush(QtCore.Qt.NoBrush)
+                painter.drawEllipse(point, 13, 13)
+            else:
+                painter.setBrush(QtGui.QBrush(color))
+                painter.drawEllipse(point, 8, 8)
             # 速度箭头：0.5 秒后的预测位置
             vx = float(getattr(target, "velocity_x_mps", 0.0))
             vy = float(getattr(target, "velocity_y_mps", 0.0))
             if math.hypot(vx, vy) > 0.15:
                 end_x = x_m + vx * 0.5
                 end_y = y_m + vy * 0.5
-                if self._inside(end_x, end_y):
-                    end = self._to_widget(end_x, end_y)
+                if inside(end_x, end_y):
+                    end = project(end_x, end_y)
                     painter.setPen(QtGui.QPen(color, 2))
                     painter.drawLine(point, end)
             label = (f"{fusion_label(int(target.target_id))}"
@@ -610,7 +638,7 @@ class MinimapView(QtWidgets.QWidget):
             width = metrics.horizontalAdvance(label) + 10
             height = metrics.height() + 4
             label_x = point.x() + 10
-            label_y = point.y() - height / 2.0
+            label_y = point.y() - (height + 12 if cloud else height / 2.0)
             if label_x + width > self.width() - 4:
                 label_x = point.x() - width - 10
             painter.fillRect(QtCore.QRectF(label_x, label_y, width, height),
@@ -657,6 +685,7 @@ class DashboardWindow(QtWidgets.QMainWindow):
     def __init__(self, ros_ready=True):
         super().__init__()
         self.ros_ready = bool(ros_ready)
+        self.lidar_only = os.environ.get("ET3_DASHBOARD_CAMERA") == "false"
         self.setWindowTitle("ET3 Camera + Fusion Monitor")
         self.resize(1500, 900)
         self.setStyleSheet(
@@ -669,6 +698,11 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self._lock = threading.Lock()
         self._fusion_targets = []
         self._lidar_tracks = []
+        self._cloud = None
+        self._cloud_stamp = 0.0
+        self._cloud_rendered = 0.0
+        self._last_preview = 0.0
+        self._track_received = self._fusion_received = 0.0
         self._last_sequence = -1
         self._last_pixmap = None
         self._last_state = {}
@@ -693,7 +727,9 @@ class DashboardWindow(QtWidgets.QMainWindow):
         map_panel = QtWidgets.QWidget()
         map_layout = QtWidgets.QVBoxLayout(map_panel)
         map_layout.setContentsMargins(4, 8, 8, 8)
-        if MINIMAP_SOURCE == "pcd_map":
+        if MINIMAP_SOURCE == "live_cloud":
+            map_title = QtWidgets.QLabel("ET3 live scan  ·  " + CLOUD_TOPIC)
+        elif MINIMAP_SOURCE == "pcd_map":
             map_title = QtWidgets.QLabel(
                 "PCD map  ·  " + (PCD_PATH.name if PCD_PATH else "?"))
         elif MINIMAP_SOURCE == "camera_frame":
@@ -707,7 +743,7 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self.flip_x = QtWidgets.QCheckBox("Flip X")
         self.flip_y = QtWidgets.QCheckBox("Flip Y")
         self.flip_y.setChecked(True)
-        if MINIMAP_SOURCE in ("camera_frame", "pcd_map"):
+        if MINIMAP_SOURCE in ("camera_frame", *CLOUD_MODES):
             self.flip_x.setEnabled(False)
             self.flip_y.setEnabled(False)
         reset_view = QtWidgets.QPushButton("Reset view")
@@ -716,8 +752,8 @@ class DashboardWindow(QtWidgets.QMainWindow):
         controls.addWidget(reset_view)
         controls.addStretch(1)
         map_layout.addLayout(controls)
-        if MINIMAP_SOURCE == "pcd_map":
-            hint_text = "● red LiDAR track    ● green camera detection"
+        if MINIMAP_SOURCE in CLOUD_MODES:
+            hint_text = "● red LiDAR track    ● green camera detection    ○ yellow fused target"
         elif MINIMAP_SOURCE == "camera_frame":
             hint_text = "camera frame · detection boxes are in the left panel"
         else:
@@ -728,11 +764,13 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self.map_status = QtWidgets.QLabel()
         self.map_status.setObjectName("hint")
         self.map_status.setWordWrap(True)
-        if MINIMAP_SOURCE == "pcd_map":
+        if MINIMAP_SOURCE in CLOUD_MODES:
             map_layout.addWidget(self.map_status)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         splitter.addWidget(camera_panel)
+        if self.lidar_only:
+            camera_panel.hide()
         splitter.addWidget(map_panel)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
@@ -755,6 +793,10 @@ class DashboardWindow(QtWidgets.QMainWindow):
         if self.ros_ready and TargetStateArray is not None:
             self.lidar_subscriber = rospy.Subscriber(
                 LIDAR_TRACK_TOPIC, TargetStateArray, self._on_lidar_tracks, queue_size=1)
+        self.cloud_subscriber = None
+        if self.ros_ready and MINIMAP_SOURCE == "live_cloud":
+            self.cloud_subscriber = rospy.Subscriber(
+                CLOUD_TOPIC, PointCloud2, self._on_cloud, queue_size=1, buff_size=4*1024*1024)
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(100)
@@ -763,19 +805,63 @@ class DashboardWindow(QtWidgets.QMainWindow):
         self.minimap.set_flip(self.flip_x.isChecked(), self.flip_y.isChecked())
 
     def _reset_view(self):
+        if MINIMAP_SOURCE == "live_cloud":
+            self.minimap.pcd_bounds = None
+            self._cloud_rendered = 0.0
         self.flip_x.setChecked(False)
         self.flip_y.setChecked(True)
 
     def _on_fusion(self, message):
         with self._lock:
             self._fusion_targets = list(message.targets)
+            self._fusion_received = time.monotonic()
 
     def _on_lidar_tracks(self, message):
         with self._lock:
             self._lidar_tracks = list(message.targets)
+            self._track_received = time.monotonic()
+
+    def _on_cloud(self, message):
+        stamp = message.header.stamp.to_sec()
+        if message.header.frame_id != MAP_FRAME or stamp <= 0 or abs(time.time() - stamp) > CLOUD_TIMEOUT:
+            return
+        with self._lock:
+            if stamp > self._cloud_stamp:
+                self._cloud, self._cloud_stamp = message, stamp
+
+    def _refresh_cloud(self, now):
+        with self._lock:
+            message, stamp = self._cloud, self._cloud_stamp
+        if message is None or abs(now - stamp) > CLOUD_TIMEOUT:
+            self.minimap.set_pcd_map(None, None)
+            self.map_status.setText("ET3 stream lost" if message else "Waiting for localization")
+            return
+        if self._cloud_rendered != stamp:
+            self._cloud_rendered = stamp
+            try:
+                points = cloud_xyz(message)
+                pixmap, bounds = render_cloud(points, bounds=self.minimap.pcd_bounds)
+            except ValueError as error:
+                self.minimap.set_pcd_map(None, None)
+                self.map_status.setText(str(error))
+                return
+            self.minimap.set_pcd_map(pixmap, bounds, f"{len(points):,} points")
+            # 宿主控制台没有 ROS 1。原子替换小型抽样预览，避免它读到半帧。
+            if now - self._last_preview >= 0.4:
+                self._last_preview = now
+                try:
+                    tmp = PREVIEW.with_suffix(".tmp")
+                    with tmp.open("wb") as stream:
+                        np.save(stream, points[::max(1, math.ceil(len(points) / 10000))])
+                    tmp.replace(PREVIEW)
+                except OSError as error:
+                    rospy.logwarn_throttle(10, "Console preview unavailable: %s" % error)
+        if self.minimap.pcd_bounds:
+            self.map_status.setText(f"{self.minimap.pcd_label}  ·  age {max(0, now-stamp):.2f}s"
+                                    "  ·  " + self.minimap.camera_map_summary())
 
     def _poll(self):
-        state = read_state()
+        state = None if self.lidar_only else read_state()
         now = time.time()
         if state is not None:
             sequence = int(state.get("sequence", -1))
@@ -791,14 +877,23 @@ class DashboardWindow(QtWidgets.QMainWindow):
                 self.minimap.set_camera_targets(state.get("targets", []))
                 self.minimap.set_camera_frame(self._last_pixmap, sequence)
         with self._lock:
-            fusion_targets = list(self._fusion_targets)
-            lidar_tracks = list(self._lidar_tracks)
+            tick = time.monotonic()
+            fusion_targets = list(self._fusion_targets) if tick - self._fusion_received < 1.0 else []
+            lidar_tracks = list(self._lidar_tracks) if tick - self._track_received < 1.0 else []
+        if not state or now - float(state.get("observation_timestamp_ms", state.get("timestamp_ms", 0))
+                                  or 0) / 1000.0 > 1.0:
+            self.minimap.set_camera_targets([])
         self.minimap.set_fusion_targets(fusion_targets)
         self.minimap.set_lidar_tracks(lidar_tracks)
         self.minimap.update()
-        if MINIMAP_SOURCE == "pcd_map":
+        if MINIMAP_SOURCE == "live_cloud":
+            self._refresh_cloud(now)
+        elif MINIMAP_SOURCE == "pcd_map":
             self.map_status.setText(self.minimap.camera_map_summary())
 
+        if self.lidar_only:
+            self.status.setText(f"ET3  ·  {len(lidar_tracks)} LiDAR tracks  ·  camera disabled")
+            return
         if state is None:
             self.camera_title.setText("Camera view  ·  waiting for detector state")
             self.status.setText(

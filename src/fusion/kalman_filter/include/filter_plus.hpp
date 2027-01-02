@@ -1,14 +1,14 @@
 // 来源：T-DT_Radar/src/fusion/kalman_filter/include/filter_plus.h。
 // 原实现用 ceres::Jet 自动求导通用 EKF；本工程是 ROS 1 且容器没有 ceres，因此保留同一套
 // [x, vx, y, vy] 恒速模型、相同的 Q/R 形式和 T-DT 的接口语义，把状态转移和量测矩阵写成
-// 解析形式。行为差异仅在数值求导改为解析求导，滤波公式未改。
+// 解析形式。使用 Joseph 协方差更新，并对延迟到达的量测按时间重放。
 #pragma once
 
 #include <algorithm>
-#include <chrono>
+#include <iterator>
 #include <cmath>
 #include <deque>
-#include <vector>
+
 
 #include <Eigen/Dense>
 
@@ -51,10 +51,12 @@ public:
         const Eigen::Matrix2d innovation_covariance =
             observation * covariance_ * observation.transpose() + measurement_noise;
         const Eigen::Matrix<double, kStateDim, kMeasurementDim> gain =
-            covariance_ * observation.transpose() * innovation_covariance.inverse();
+            innovation_covariance.ldlt().solve(observation * covariance_).transpose();
         const Measurement residual = measurement - observation * prior_state_;
         state_ = prior_state_ + gain * residual;
-        covariance_ = (StateCovariance::Identity() - gain * observation) * covariance_;
+        const StateCovariance residual_projection = StateCovariance::Identity() - gain * observation;
+        covariance_ = residual_projection * covariance_ * residual_projection.transpose()
+                      + gain * measurement_noise * gain.transpose();
     }
 
     // 没有量测时只把先验写回状态，供下一次预测使用；不把预测点当虚假量测。
@@ -86,110 +88,65 @@ public:
 
     TargetFilter(const Eigen::Vector2d& position, double observation_time,
                  const Parameters& parameters)
-        : parameters_(parameters),
-          last_measurement_time_(observation_time),
-          state_time_(observation_time),
-          has_measurement_(true) {
-        predict_point_ = position;
-        history_.emplace_back(observation_time, position);
-        Eigen::Matrix4d initial_covariance = Eigen::Matrix4d::Zero();
-        initial_covariance.diagonal() << parameters.initial_position_variance,
-            parameters.initial_velocity_variance, parameters.initial_position_variance,
-            parameters.initial_velocity_variance;
-        filter_.init(position, initial_covariance);
+        : parameters_(parameters) {
+        update(position, observation_time, parameters.measurement_variance);
     }
 
-    // 预测到指定时刻；dt 被限制在最大值以内，避免长时间断流时一步预测过远。
-    void predict_to(double time) {
-        const double elapsed = time - state_time_;
-        const double dt = std::min(std::max(elapsed, 0.0),
-                                   parameters_.maximum_prediction_interval_seconds);
-        Eigen::Matrix4d process_noise = Eigen::Matrix4d::Zero();
-        process_noise.diagonal() << parameters_.process_noise_position * dt,
-            parameters_.process_noise_velocity * dt, parameters_.process_noise_position * dt,
-            parameters_.process_noise_velocity * dt;
-        filter_.predict(dt, process_noise);
-        state_time_ = time;
+    // 雷达按 last_seen 计时，一般比相机晚到。保存有限的后验快照，
+    // 插入迟到量测后只重算受影响的后缀；正常顺序到达只做一次更新。
+    bool update(const Eigen::Vector2d& position, double stamp, double variance) {
+        if (base_valid_ && stamp <= base_.stamp) return false;
+        auto it = std::upper_bound(samples_.begin(), samples_.end(), stamp,
+            [](double t, const Sample& sample) { return t < sample.stamp; });
+        it = samples_.insert(it, Sample{stamp, position, variance, {}});
+        for (; it != samples_.end(); ++it) {
+            const Sample* previous = it != samples_.begin() ? &*std::prev(it)
+                                      : (base_valid_ ? &base_ : nullptr);
+            if (!previous || it->stamp - previous->stamp > parameters_.maximum_prediction_interval_seconds) {
+                // 长时间断流后重新初始化，避免旧速度将新目标带偏。
+                Eigen::Matrix4d covariance = Eigen::Matrix4d::Zero();
+                const double p = std::min(parameters_.initial_position_variance, it->variance);
+                const double v = parameters_.initial_velocity_variance;
+                covariance.diagonal() << p, v, p, v;
+                it->posterior.init(it->position, covariance);
+                continue;
+            }
+            const double dt = it->stamp - previous->stamp;
+            Eigen::Matrix4d noise = Eigen::Matrix4d::Zero();
+            const double qp = parameters_.process_noise_position * dt;
+            const double qv = parameters_.process_noise_velocity * dt;
+            noise.diagonal() << qp, qv, qp, qv;
+            it->posterior = previous->posterior;
+            it->posterior.predict(dt, noise);
+            it->posterior.update(it->position, Eigen::Matrix2d::Identity() * it->variance);
+        }
+        if (static_cast<int>(samples_.size()) > parameters_.history_length) {
+            base_ = samples_.front();
+            base_valid_ = true;
+            samples_.pop_front();
+        }
+        return true;
     }
-
-    void update(const Eigen::Vector2d& position, double observation_time,
-                double measurement_variance) {
-        predict_to(observation_time);
-        Eigen::Matrix2d measurement_noise = Eigen::Matrix2d::Zero();
-        measurement_noise.diagonal() << measurement_variance, measurement_variance;
-        filter_.update(position, measurement_noise);
-        predict_point_ = position;
-        last_measurement_time_ = observation_time;
-        has_measurement_ = true;
-        state_time_ = observation_time;
-        history_.emplace_back(observation_time, position);
-        while (static_cast<int>(history_.size()) > parameters_.history_length) history_.pop_front();
-    }
-
-    // 漏检处理：保留上一次后验位置，只推进状态时间，不做虚假预测输出。
-    void hold_last_state(double observation_time) { state_time_ = observation_time; }
 
     void get_motion_state(Eigen::Vector2d& position, Eigen::Vector2d& velocity) const {
-        position = Eigen::Vector2d(filter_.state()(0), filter_.state()(2));
-        velocity = Eigen::Vector2d(filter_.state()(1), filter_.state()(3));
+        const auto& state = samples_.back().posterior.state();
+        position = Eigen::Vector2d(state(0), state(2));
+        velocity = Eigen::Vector2d(state(1), state(3));
     }
 
-    double last_measurement_time() const { return last_measurement_time_; }
-    double state_time() const { return state_time_; }
-    bool has_measurement() const { return has_measurement_; }
-    const Eigen::Vector2d& predict_point() const { return predict_point_; }
-    const std::deque<std::pair<double, Eigen::Vector2d>>& history() const { return history_; }
-
-    // 在历史点中找与给定观测时间最近的点，对应 T-DT 的 radar_match 时间窗口。
-    bool nearest_history_point(double observation_time, double time_window,
-                               Eigen::Vector2d& point) const {
-        double best_difference = time_window;
-        bool found = false;
-        for (const auto& entry : history_) {
-            const double difference = std::abs(entry.first - observation_time);
-            if (difference <= best_difference) {
-                best_difference = difference;
-                point = entry.second;
-                found = true;
-            }
-        }
-        return found;
-    }
-
-    void add_target_id_vote(int target_id, int maximum_history) {
-        target_id_votes_.push_back(target_id);
-        while (static_cast<int>(target_id_votes_.size()) > maximum_history)
-            target_id_votes_.pop_front();
-        target_id_ = majority_vote();
-    }
-
-    int target_id() const { return target_id_; }
+    double state_time() const { return samples_.back().stamp; }
 
 private:
-    int majority_vote() const {
-        int counts[12] = {0};
-        for (const int id : target_id_votes_)
-            if (id >= 0 && id < 12) ++counts[id];
-        int best_id = -1;
-        int best_count = 0;
-        for (int id = 0; id < 12; ++id) {
-            if (counts[id] > best_count) {
-                best_count = counts[id];
-                best_id = id;
-            }
-        }
-        return best_id;
-    }
-
+    struct Sample {
+        double stamp;
+        Eigen::Vector2d position;
+        double variance;
+        ConstantVelocityFilter posterior;
+    };
     Parameters parameters_;
-    ConstantVelocityFilter filter_;
-    Eigen::Vector2d predict_point_ = Eigen::Vector2d::Zero();
-    double last_measurement_time_ = 0.0;
-    double state_time_ = 0.0;
-    bool has_measurement_ = false;
-    std::deque<std::pair<double, Eigen::Vector2d>> history_;
-    std::deque<int> target_id_votes_;
-    int target_id_ = -1;
+    std::deque<Sample> samples_;
+    Sample base_{};
+    bool base_valid_ = false;
 };
 
 }  // namespace et3_fusion
