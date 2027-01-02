@@ -87,6 +87,7 @@ void write_result(const cv::Mat& image,
                   const MapToCameraPose& pose,
                   double projection_height_m,
                   const std::string& projection_point,
+                  double footprint_width_ratio,
                   DashboardPublisher& dashboard,
                   unsigned int latency_ms,
                   int64_t observation_timestamp_ms, VisionMetrics metrics) {
@@ -96,9 +97,7 @@ void write_result(const cv::Mat& image,
     for (const auto& track : result.first) {
         const cv::Point2f bottom_left(track.tlbr[0], track.tlbr[3]);
         const cv::Point2f bottom_right(track.tlbr[2], track.tlbr[3]);
-        // 相机与激光雷达必须约定同一个“车辆位置”参考点：
-        // bottom_center 适合贴地目标；center 与聚类三维框中心更接近，
-        // 此时 projection_height_m 应填车辆中心高度。
+        // pixel 保留原始观测锚点，footprint_center 在地面坐标中补偿车身深度。
         const cv::Point2f pixel =
             projection_point == "center"
                 ? cv::Point2f((track.tlbr[0] + track.tlbr[2]) * 0.5f,
@@ -114,10 +113,17 @@ void write_result(const cv::Mat& image,
         target.class_id = armor == result.second.end() ? -1 : static_cast<int>(armor->second.first);
         target.class_confidence = armor == result.second.end() ? 0.0f : armor->second.second;
         if (pose.valid) {
+            double depth = 0;
             target.projection_status = project_ground(
                 pixel, projection_height_m, pose.backproject_inverse_matrix,
-                pose.backproject_offset, target.map_position);
+                pose.backproject_offset, target.map_position, &depth);
             target.has_field_position = std::string_view(target.projection_status) == "ok";
+            if (target.has_field_position && projection_point == "footprint_center") {
+                // R is orthonormal, so ||R^T K^-1 e_x|| = 1 / fx.
+                const double scale = depth * cv::norm(pose.backproject_inverse_matrix.col(0));
+                target.map_position = footprint_center(target.map_position, target.box, image.size(),
+                    pose.backproject_offset, projection_height_m, scale, footprint_width_ratio);
+            }
         }
         targets.push_back(target);
     }
@@ -281,8 +287,16 @@ int main(int argc, char** argv) {
     const double projection_height = read_optional<double>(output_settings, "projection_height_m", 0.0);
     const std::string projection_point =
         read_optional<std::string>(output_settings, "projection_point", "bottom_center");
-    if (projection_point != "bottom_center" && projection_point != "center") {
-        std::cerr << "output.projection_point 只能是 bottom_center 或 center" << std::endl;
+    if (projection_point != "bottom_center" && projection_point != "center" &&
+        projection_point != "footprint_center") {
+        std::cerr << "output.projection_point 只能是 bottom_center、center 或 footprint_center" << std::endl;
+        return 1;
+    }
+    const double footprint_width_ratio =
+        read_optional<double>(output_settings, "footprint_width_ratio", 0.65);
+    if (projection_point == "footprint_center" &&
+        !(footprint_width_ratio >= 0 && footprint_width_ratio <= 1)) {
+        std::cerr << "output.footprint_width_ratio 必须在 [0, 1] 内" << std::endl;
         return 1;
     }
     const unsigned int wait_timeout_ms = read_optional<int>(camera_settings, "wait_timeout_ms", 2);
@@ -496,7 +510,8 @@ int main(int argc, char** argv) {
             // 不能叠到本轮刚采集的 image 上，否则相机/目标运动时会出现位置偏移。
             const cv::Mat& result_image = inferer.result_image();
             const auto latency = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_result);
-            write_result(result_image, result, pose, projection_height, projection_point, dashboard,
+            write_result(result_image, result, pose, projection_height, projection_point,
+                         footprint_width_ratio, dashboard,
                          static_cast<unsigned int>(latency.count()), last_observation_timestamp_ms,
                          {inferer.predict_ms(), tracking_ms, 0, static_cast<int>(inferred.num), inferer.dropped()});
         }

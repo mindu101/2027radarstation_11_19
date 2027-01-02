@@ -30,5 +30,16 @@ int main() {
     if (has_usable_projection_quality(read_profile(quality + "consistency_translation_rms_m: 4.45\n"))) return 6;
     if (!has_usable_projection_quality(read_profile(quality + "consistency_translation_rms_m: 0.05\n"))) return 7;
     if (!has_usable_projection_quality(read_profile("transform_direction: map_to_camera\n"))) return 8;
+    const cv::Rect2f box(10, 20, 100, 80);
+    auto correct = [&](const cv::Point2f& p, const cv::Rect2f& bounds, double scale) {
+        return footprint_center(p, bounds, {640, 480}, offset, 0, scale, 0.65);
+    };
+    const cv::Point2f contact(-2, 6);
+    if (cv::norm(correct(contact, box, .005) - cv::Point2f(-2.195, 6.26)) > 1e-5) return 9;
+    if (std::abs(cv::norm(correct(contact, box, .007) - contact) - .40) > 1e-5) return 10;
+    if (correct(contact, {0, 20, 100, 80}, .005) != contact ||
+        correct(contact, {10, 400, 100, 80}, .005) != contact ||
+        correct(contact, box, .01) != contact || correct(contact, box, NAN) != contact ||
+        correct({1, 2}, box, .005) != cv::Point2f(1, 2)) return 11;
     std::cout << "Ground projection regression passed\n";
 }

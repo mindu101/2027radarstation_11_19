@@ -99,7 +99,7 @@ p_camera = R * p_map + t
 ```
 
 `world_rvec`/`world_tvec` 即 `R, t`（OpenCV solvePnP 的 map→camera 方向），平移单位为米。
-检测框底边中点按 `output.projection_height_m` 反投影到 map 地面，输出 `position: [x, y]`。
+默认将检测框底边中点反投影到 `output.projection_height_m` 指定的地面，再估算车体占地中心，输出 `position: [x, y]`。
 
 ```bash
 ./scripts/camera_calibration.py capture      # 海康采图
@@ -136,6 +136,11 @@ p_camera = R * p_map + t
 
 `timestamp_ms` 是写快照的时间；`observation_timestamp_ms` 才是目标实际被观测到的
 帧时间。桥节点只用后者判断过期，空场时该时间不再前进。`position` 为 `null`
-表示没有外参或反投影失败。`output.projection_point` 可选 `bottom_center` 或
-`center`，用于和激光聚类选择同一个车辆参考点。`class_id` 由容器桥按
+表示没有外参或反投影失败。`output.projection_point` 有三种取值。旧配置缺省时仍用 `bottom_center`，直接输出底边中点的地面交点。
+`center` 使用框中心，需配合车体中心高度。`footprint_center` 保留原始底边中点
+`pixel`，仅调整地图位置。用框宽乘光轴深度再除以 fx 估算车宽，沿相机到交点的
+水平单位方向向远处移动 `min(0.40 m, 车宽 × footprint_width_ratio)`。截边框、估计宽度
+超出 0.2～0.8 m、水平距离不超过车宽或相机不高于地面时跳过补偿。
+比例范围 [0, 1]，0.65 是 Bevy 仿真初值，包含检测框边缘偏差。换模型、视角或实车时
+需用已知车心复核，地面高度仍应按现场标定填写。`class_id` 由容器桥按
 `et3.yaml` 的 `camera_bridge.class_ids` / `robot_numbers` 映射到机器人编号。

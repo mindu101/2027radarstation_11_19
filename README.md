@@ -88,6 +88,12 @@ docker/                        # compose 与串口挂载
 
 ## 3. 数据流
 
+![定位流程示意图，融合异常时回退到单目相机](docs/position-flow.svg)
+
+[编辑流程图（draw.io）](docs/position-flow.drawio) · [软件架构总图](docs/software-architecture.svg) · [各模块输入输出图](docs/module-io.svg)
+
+总图按当前 `camera_lidar` 配置绘制，虚线表示可选串口链路。输入输出图按模块列出 ROS 话题、消息类型、共享文件和坐标单位。相对话题名默认以 `/radar/` 为前缀。
+
 ```text
 /ws_points_raw (ws_scan)
   → localization: T_map_lidar，固定 / 外部 / GICP；背景（实时采集或场地 PCD）

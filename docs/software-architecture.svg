@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1248" height="873" viewBox="0 0 1248 873" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">ET3 CA016 雷达站 · 软件架构</title>
+  <desc id="desc">当前配置使用相机和激光雷达。无线电与裁判串口按需独立启用。</desc>
+  <!-- 来源：start.sh、radar.launch、camera_radio.launch、et3.yaml、camera_pipeline.yaml、节点源码及 ROS 消息定义。 -->
+  <rect width="1248" height="873" fill="#ffffff" />
+  <text x="45" y="51" fill="#1a1c1f" font-size="27" font-weight="700" text-anchor="start">ET3 CA016 雷达站 · 软件架构</text>
+  <text x="45" y="80" fill="#555a63" font-size="15" font-weight="400" text-anchor="start">当前配置使用相机和激光雷达。无线电与裁判串口按需独立启用。</text>
+  <text x="1203" y="51" fill="#566274" font-size="15" font-weight="500" text-anchor="end">ET3   /   ROS 1 NOETIC</text>
+  <g id="overview" transform="translate(40 92)" aria-label="全局架构">
+    <text x="6" y="27.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">start.sh  →  radar.launch</text>
+    <text x="1162" y="27.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">camera_lidar    ·    ROS 1 Noetic    ·    话题前缀 /radar/</text>
+    <path d="M5 46H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <g transform="translate(188 88.28)" stroke="#88898b" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="#ffffff">
+      <path d="M-28 8v7a28 7 0 0 0 56 0V8" fill="#f1f1f2" stroke="#88898b" stroke-width="1.25" />
+      <ellipse cx="0" cy="8" rx="28" ry="7" fill="#ffffff" stroke="#88898b" />
+      <path d="M-23 -12V7a23 6.5 0 0 0 46 0v-19" fill="#e4f2ff" stroke="#88898b" stroke-width="1.25" />
+      <path d="M-23 -7a23 6.5 0 0 0 46 0v7a23 6.5 0 0 1-46 0Z" fill="#2969a5" stroke="#2969a5" stroke-width="1.25" />
+      <ellipse cx="0" cy="-12" rx="23" ry="6.5" fill="#ffffff" stroke="#88898b" />
+      <ellipse cx="0" cy="-12" rx="15" ry="3.6" fill="#f1f1f2" stroke="#d3d4d4" />
+      <path d="M-31 -3l-14 -3M-31 1l-14 1M31 -3l14 -3M31 1l14 1" fill="none" stroke="#2969a5" stroke-width="1.25" />
+    </g>
+    <text x="188" y="139.82" font-size="17" font-weight="600" text-anchor="middle" fill="#1a1c1f">激光雷达</text>
+    <text x="188" y="163.71" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">/ws_points_raw</text>
+    <path d="M188 171.92L188 189.06" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M191.75 184.06L188 189.06L184.25 184.06" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="5" y="194.06" width="366" height="105.78" rx="9" fill="#f1f8ff" stroke="#8dc8ff" stroke-width="1.1" />
+    <text x="188" y="224.69" font-size="17" font-weight="600" text-anchor="middle" fill="#2969a5">雷达感知</text>
+    <text x="188" y="253.86" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">GICP 定位与背景差分</text>
+    <text x="188" y="279.69" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">双频聚类与轨迹确认</text>
+    <text x="188" y="328.54" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="600" text-anchor="middle" fill="#2969a5">tracks</text>
+    <text x="188" y="353.14" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">轨迹 ID · map 米</text>
+    <path d="M188 362.57L188 393.24" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M191.75 388.24L188 393.24L184.25 388.24" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <g transform="translate(584 88.28)" stroke="#88898b" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="#ffffff">
+      <path d="M-29 -12L-10 -20 26 -12 9 -3Z" fill="#ffffff" stroke="#88898b" stroke-width="1.25" />
+      <path d="M-29 -12L9 -3V20L-29 11Z" fill="#f1f1f2" stroke="#88898b" stroke-width="1.25" />
+      <path d="M9 -3L26 -12V11L9 20Z" fill="#fdf0e6" stroke="#88898b" stroke-width="1.25" />
+      <path d="M-24 -5l7 1.5M-24 -1l7 1.5M-24 3l7 1.5" fill="none" stroke="#9c5d30" stroke-width="1.25" />
+      <path d="M-6 -7l-11 6 7 20 12 -5" fill="#fdf0e6" stroke="#88898b" stroke-width="1.25" />
+      <ellipse cx="-13" cy="9" rx="10" ry="11" fill="#ffffff" stroke="#88898b" />
+      <ellipse cx="-13" cy="9" rx="7" ry="8" fill="#9c5d30" stroke="#9c5d30" />
+      <ellipse cx="-15" cy="6" rx="2" ry="2" fill="#ffffff" stroke="#ffffff" />
+      <path d="M17 -1l5 -2v6l-5 2Z" fill="#9c5d30" stroke="#9c5d30" stroke-width="1.25" />
+    </g>
+    <text x="584" y="139.82" font-size="17" font-weight="600" text-anchor="middle" fill="#1a1c1f">海康相机</text>
+    <text x="584" y="163.71" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">Aravis · 宿主机</text>
+    <path d="M584 171.92L584 189.06" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M587.75 184.06L584 189.06L580.25 184.06" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="401" y="194.06" width="366" height="105.78" rx="9" fill="#fef7f1" stroke="#f8bc91" stroke-width="1.1" />
+    <text x="584" y="224.69" font-size="17" font-weight="600" text-anchor="middle" fill="#9c5d30">视觉检测与桥接</text>
+    <text x="584" y="253.86" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">车辆跟踪与装甲板识别</text>
+    <text x="584" y="279.69" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">state.json → 相机桥</text>
+    <text x="584" y="328.54" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="600" text-anchor="middle" fill="#9c5d30">camera/observations</text>
+    <text x="584" y="353.14" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">阵营、车号 · map 米</text>
+    <path d="M584 362.57L584 393.24" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M587.75 388.24L584 393.24L580.25 388.24" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <g transform="translate(980 88.28)" stroke="#88898b" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="#ffffff">
+      <path d="M-24 7L-5 0 25 7 6 15Z" fill="#ffffff" stroke="#88898b" stroke-width="1.25" />
+      <path d="M-24 7l30 8v7l-30 -8Z" fill="#eaf8ed" stroke="#88898b" stroke-width="1.25" />
+      <path d="M6 15l19 -8v7L6 22Z" fill="#f1f1f2" stroke="#88898b" stroke-width="1.25" />
+      <path d="M0 7V-6" fill="none" stroke="#428454" stroke-width="3" />
+      <ellipse cx="0" cy="-8" rx="2.4" ry="2.4" fill="#428454" stroke="#428454" />
+      <path d="M-6.57 -13.13q-5.58 5.13 0 10.26" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M-11.68 -17.12q-9.92 9.12 0 18.24" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M-16.79 -21.11q-14.26 13.11 0 26.22" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M6.57 -13.13q5.58 5.13 0 10.26" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M11.68 -17.12q9.92 9.12 0 18.24" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M16.79 -21.11q14.26 13.11 0 26.22" fill="none" stroke="#428454" stroke-width="1.5" />
+      <path d="M-19 12l4 1M-11 14l4 1" fill="none" stroke="#428454" stroke-width="2" />
+    </g>
+    <text x="980" y="139.82" font-size="17" font-weight="600" text-anchor="middle" fill="#1a1c1f">无线电串口 · 可选</text>
+    <text x="980" y="163.71" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">ET3_RADIO_TTY</text>
+    <path d="M980 171.92L980 189.06" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" fill="none" />
+    <path d="M983.75 184.06L980 189.06L976.25 184.06" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="797" y="194.06" width="366" height="105.78" rx="9" fill="#f4fbf5" stroke="#a4e1b3" stroke-width="1.1" stroke-dasharray="5 4" />
+    <text x="980" y="224.69" font-size="17" font-weight="600" text-anchor="middle" fill="#428454">无线电接收</text>
+    <text x="980" y="253.86" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">只读串口解帧</text>
+    <text x="980" y="279.69" font-size="16" font-weight="400" text-anchor="middle" fill="#1a1c1f">敌方位置与比赛信息</text>
+    <text x="980" y="328.54" font-family="ui-monospace,&quot;DejaVu Sans Mono&quot;,monospace" font-size="15" font-weight="600" text-anchor="middle" fill="#428454">radio/position</text>
+    <text x="980" y="353.14" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">6 槽 · 赛场厘米</text>
+    <path d="M980 362.57L980 393.24" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" fill="none" />
+    <path d="M983.75 388.24L980 393.24L976.25 388.24" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="5" y="398.24" width="1158" height="118.08" rx="10" fill="#fdf4f9" stroke="#f4b4d4" stroke-width="1.1" />
+    <text x="584" y="430.46" font-size="18" font-weight="600" text-anchor="middle" fill="#975377">多源融合  /  fusion</text>
+    <text x="584" y="460.14" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">逐目标优先使用有效无线电位置，其余目标使用相机、已关联的雷达轨迹或两者</text>
+    <text x="584" y="493.71" font-size="16" font-weight="500" text-anchor="middle" fill="#1a1c1f">fusion/targets    ·    12 槽    ·    20 Hz    ·    map 坐标（米）</text>
+    <path d="M287 521.32L287 556.83" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M290.75 551.83L287 556.83L283.25 551.83" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="5" y="561.83" width="564" height="88.56" rx="8" fill="#f8f8f8" stroke="#88898b" stroke-width="1.1" />
+    <text x="287" y="593.34" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">Qt 监控  /  camera_dashboard</text>
+    <text x="287" y="624.97" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">融合目标、雷达轨迹、相机快照</text>
+    <path d="M881 521.32L881 556.83" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" fill="none" />
+    <path d="M884.75 551.83L881 556.83L877.25 551.83" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="599" y="561.83" width="564" height="88.56" rx="8" fill="#f8f8f8" stroke="#88898b" stroke-width="1.1" stroke-dasharray="5 4" />
+    <text x="881" y="593.34" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">裁判收发  /  referee_link · 可选</text>
+    <text x="881" y="624.97" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">裁判串口 ⇄ 比赛状态、地图与指令</text>
+    <text x="6" y="686.47" font-size="15" font-weight="600" text-anchor="start" fill="#1a1c1f">旁路显示</text>
+    <text x="86" y="686.47" font-size="15" font-weight="400" text-anchor="start" fill="#666666">RViz 直接订阅背景、双频前景点云及聚类和轨迹标记</text>
+    <text x="6" y="714.76" font-size="15" font-weight="600" text-anchor="start" fill="#1a1c1f">状态反馈</text>
+    <text x="86" y="714.76" font-size="15" font-weight="400" text-anchor="start" fill="#666666">radio 与 referee_link 均可发布 radio/match_info → 相机桥、融合节点</text>
+    <text x="6" y="743.05" font-size="15" font-weight="600" text-anchor="start" fill="#1a1c1f">无雷达模式</text>
+    <text x="86" y="743.05" font-size="15" font-weight="400" text-anchor="start" fill="#666666">camera_radio.launch 仅接入相机与可选串口，RViz 显示融合标记</text>
+  </g>
+</svg>

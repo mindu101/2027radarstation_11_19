@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480" viewBox="0 0 720 480" role="img" aria-labelledby="title desc" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+  <title>雷达站定位流程</title>
+  <desc>相机、激光雷达和可选无线电进入多源融合。融合正常时输出坐标，异常时回退至单目相机，再输出坐标。</desc>
+  <rect width="720" height="480" fill="#FFFFFF" />
+  <defs>
+    <marker id="flow" markerWidth="10" markerHeight="10" refX="9" refY="5" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#506A80" />
+    </marker>
+    <marker id="fallback" markerWidth="10" markerHeight="10" refX="9" refY="5" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#BA681A" />
+    </marker>
+  </defs>
+  <path d="M116 78 L116 163 L276 163" stroke="#506A80" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)" />
+  <path d="M360 78 L360 136" stroke="#506A80" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)" />
+  <path d="M604 78 L604 163 L444 163" stroke="#506A80" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)" stroke-dasharray="6 5" />
+  <path d="M360 190 L360 230" stroke="#506A80" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)" />
+  <path d="M360 342 L360 400" stroke="#506A80" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)" />
+  <path d="M463 286 L520 286" stroke="#BA681A" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#fallback)" />
+  <path d="M604 313 L604 427 L444 427" stroke="#BA681A" fill="none" stroke-width="2" stroke-linejoin="round" marker-end="url(#fallback)" />
+  <g id="cam">
+    <rect x="32" y="24" width="168" height="54" rx="10" stroke="#6B90BB" fill="#F1F6FD" stroke-width="1.6" />
+    <text x="116.0" y="58.2" fill="#203D61" text-anchor="middle" font-size="20" font-weight="500">相机</text>
+  </g>
+  <g id="lid">
+    <rect x="276" y="24" width="168" height="54" rx="10" stroke="#6B90BB" fill="#F1F6FD" stroke-width="1.6" />
+    <text x="360.0" y="58.2" fill="#203D61" text-anchor="middle" font-size="20" font-weight="500">激光雷达</text>
+  </g>
+  <g id="radio">
+    <rect x="520" y="24" width="168" height="54" rx="10" stroke="#6B90BB" fill="#F1F6FD" stroke-width="1.6" stroke-dasharray="6 4" />
+    <text x="604.0" y="57.48" fill="#203D61" text-anchor="middle" font-size="18" font-weight="500">无线电（可选）</text>
+  </g>
+  <g id="fusion">
+    <rect x="276" y="136" width="168" height="54" rx="10" stroke="#3C897D" fill="#E1F2EF" stroke-width="1.6" />
+    <text x="360.0" y="170.2" fill="#174E46" text-anchor="middle" font-size="20" font-weight="500">多源融合</text>
+  </g>
+  <g id="check">
+    <path d="M360 230 463 286 360 342 257 286Z" stroke="#657989" fill="#FFFFFF" stroke-width="1.6" />
+    <text x="360.0" y="293.2" fill="#233E52" text-anchor="middle" font-size="20" font-weight="500">融合正常？</text>
+  </g>
+  <g id="mono">
+    <rect x="520" y="259" width="168" height="54" rx="10" stroke="#CE842D" fill="#FFF1DA" stroke-width="1.6" />
+    <text x="604.0" y="293.2" fill="#864307" text-anchor="middle" font-size="20" font-weight="500">单目相机</text>
+  </g>
+  <g id="out">
+    <rect x="276" y="400" width="168" height="54" rx="10" stroke="#3C897D" fill="#E1F2EF" stroke-width="1.6" />
+    <text x="360.0" y="434.2" fill="#174E46" text-anchor="middle" font-size="20" font-weight="500">输出坐标</text>
+  </g>
+  <text x="381" y="376.12" fill="#344E64" text-anchor="middle" font-size="17" font-weight="500">是</text>
+  <text x="491" y="273.12" fill="#A45A0F" text-anchor="middle" font-size="17" font-weight="500">否</text>
+</svg>

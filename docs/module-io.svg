@@ -1,0 +1,438 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1248" height="4086" viewBox="0 0 1248 4086" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">ET3 CA016 雷达站 · 模块输入与输出</title>
+  <desc id="desc">按默认命名空间和当前配置绘制。频率与阈值来自配置，未作实测。</desc>
+  <!-- 来源：start.sh、radar.launch、camera_radio.launch、et3.yaml、camera_pipeline.yaml、节点源码及 ROS 消息定义。 -->
+  <rect width="1248" height="4086" fill="#ffffff" />
+  <text x="45" y="51" fill="#1a1c1f" font-size="27" font-weight="700" text-anchor="start">ET3 CA016 雷达站 · 模块输入与输出</text>
+  <text x="45" y="80" fill="#555a63" font-size="15" font-weight="400" text-anchor="start">按默认命名空间和当前配置绘制。频率与阈值来自配置，未作实测。</text>
+  <text x="1203" y="51" fill="#566274" font-size="15" font-weight="500" text-anchor="end">ET3   /   ROS 1 NOETIC</text>
+  <g id="lidar" transform="translate(40 92)" aria-label="激光雷达  /  点云到轨迹">
+    <text x="6" y="31.04" font-size="17" font-weight="600" text-anchor="start" fill="#2969a5">激光雷达  /  点云到轨迹</text>
+    <text x="1162" y="30.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">相对话题前缀  /radar/</text>
+    <path d="M5 45H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输入</text>
+    <text x="584" y="70.68" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">处理模块</text>
+    <text x="802.24" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输出</text>
+    <path d="M5 85H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="145.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">激光雷达扫描数据</text>
+    <text x="802.24" y="132.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/ws_points_raw</text>
+    <text x="802.24" y="157.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">PointCloud2 · ws_scan</text>
+    <path d="M373.76 139.7L395.76 139.7" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 135.95L395.76 139.7L390.76 143.45" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 139.7L794.24 139.7" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 135.95L794.24 139.7L789.24 143.45" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="94.0" width="366.48" height="91.4" rx="7" fill="#f1f8ff" stroke="#a5d3ff" stroke-width="1.1" />
+    <text x="584" y="119.08" font-size="16" font-weight="600" text-anchor="middle" fill="#2969a5">点云采集</text>
+    <text x="584" y="143.52" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">scan_frame</text>
+    <text x="584" y="168.32" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">外部驱动容器</text>
+    <path d="M5 194.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="275.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/ws_points_raw</text>
+    <text x="8" y="299.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">RM2026.pcd · 配准与背景</text>
+    <text x="8" y="324.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">et3.yaml · 初始位姿</text>
+    <text x="802.24" y="225.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">cloud_map · 地图点云</text>
+    <text x="802.24" y="250.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">background · 静态背景</text>
+    <text x="802.24" y="275.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">extrinsics · T_map_lidar</text>
+    <text x="802.24" y="299.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">background_ready · 就绪</text>
+    <text x="802.24" y="324.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">localization/gicp_fitness</text>
+    <text x="802.24" y="349.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">localization/gicp_aligned</text>
+    <text x="802.24" y="374.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/tf_static · 固定变换</text>
+    <path d="M373.76 294.2L395.76 294.2" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 290.45L395.76 294.2L390.76 297.95" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 294.2L794.24 294.2" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 290.45L794.24 294.2L789.24 297.95" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="248.5" width="366.48" height="91.4" rx="7" fill="#f1f8ff" stroke="#a5d3ff" stroke-width="1.1" />
+    <text x="584" y="273.58" font-size="16" font-weight="600" text-anchor="middle" fill="#2969a5">地图定位与背景</text>
+    <text x="584" y="298.02" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">localization</text>
+    <text x="584" y="322.82" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">GICP 配准 · PCD 背景</text>
+    <path d="M5 394H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="449.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">cloud_map · PointCloud2</text>
+    <text x="8" y="474.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">background · PointCloud2</text>
+    <text x="8" y="499.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">extrinsics · TransformStamped</text>
+    <text x="802.24" y="425.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/high · 全距单帧</text>
+    <text x="802.24" y="449.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/low · 远距累积</text>
+    <text x="802.24" y="474.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">CloudWindow · 含时间信息</text>
+    <text x="802.24" y="499.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/high_cloud</text>
+    <text x="802.24" y="524.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/low_cloud</text>
+    <path d="M373.76 469L395.76 469" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 465.25L395.76 469L390.76 472.75" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 469L794.24 469" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 465.25L794.24 469L789.24 472.75" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="423.3" width="366.48" height="91.4" rx="7" fill="#f1f8ff" stroke="#a5d3ff" stroke-width="1.1" />
+    <text x="584" y="448.38" font-size="16" font-weight="600" text-anchor="middle" fill="#2969a5">双频前景提取</text>
+    <text x="584" y="472.82" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">foreground_Kdtree</text>
+    <text x="584" y="497.62" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">背景差分 · 体素降采样</text>
+    <path d="M5 544H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="587.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/high</text>
+    <text x="8" y="612.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/low</text>
+    <text x="8" y="637.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">CloudWindow</text>
+    <text x="802.24" y="575.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">detections/high</text>
+    <text x="802.24" y="599.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">detections/low</text>
+    <text x="802.24" y="624.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">DetectionArray · 中心、尺寸</text>
+    <text x="802.24" y="649.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">markers/high · markers/low</text>
+    <path d="M373.76 606.6L395.76 606.6" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 602.85L395.76 606.6L390.76 610.35" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 606.6L794.24 606.6" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 602.85L794.24 606.6L789.24 610.35" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="560.9" width="366.48" height="91.4" rx="7" fill="#f1f8ff" stroke="#a5d3ff" stroke-width="1.1" />
+    <text x="584" y="585.98" font-size="16" font-weight="600" text-anchor="middle" fill="#2969a5">点云聚类</text>
+    <text x="584" y="610.42" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">cluster</text>
+    <text x="584" y="635.22" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">低频运动补偿 · 尺寸筛选</text>
+    <path d="M5 669.2H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="717.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">detections/high</text>
+    <text x="8" y="741.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">detections/low</text>
+    <text x="8" y="766.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">DetectionArray</text>
+    <text x="802.24" y="717.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">tracks · TargetStateArray</text>
+    <text x="802.24" y="741.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">轨迹 ID、实测位置、last_seen</text>
+    <text x="802.24" y="766.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">markers/tracks · 可视化</text>
+    <path d="M373.76 736.3L395.76 736.3" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 732.55L395.76 736.3L390.76 740.05" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 736.3L794.24 736.3" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 732.55L794.24 736.3L789.24 740.05" stroke="#2969a5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="678.2" width="366.48" height="116.2" rx="7" fill="#f1f8ff" stroke="#a5d3ff" stroke-width="1.1" />
+    <text x="584" y="703.28" font-size="16" font-weight="600" text-anchor="middle" fill="#2969a5">轨迹关联与确认</text>
+    <text x="584" y="727.73" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">kalman_filter</text>
+    <text x="584" y="752.52" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">去重 · 关联 · 确认</text>
+    <text x="584" y="777.32" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">内部 KF 关闭</text>
+    <path d="M5 803.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="7" y="833.53" font-size="15" font-weight="400" text-anchor="start" fill="#666666">低频支路累积 8 m 以外的前景点，窗口为 0.6 s，配置发布频率为 2 Hz。轨迹按 10 Hz 发布。</text>
+  </g>
+  <g id="camera" transform="translate(40 958)" aria-label="相机  /  图像到地图观测">
+    <text x="6" y="31.04" font-size="17" font-weight="600" text-anchor="start" fill="#9c5d30">相机  /  图像到地图观测</text>
+    <text x="1162" y="30.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">相对话题前缀  /radar/</text>
+    <path d="M5 45H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输入</text>
+    <text x="584" y="70.68" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">处理模块</text>
+    <text x="802.24" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输出</text>
+    <path d="M5 85H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="116.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">海康相机 · Aravis</text>
+    <text x="8" y="140.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">备选 ROS 2 图像话题</text>
+    <text x="8" y="165.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/camera_lidarstation</text>
+    <text x="8" y="190.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">laboratory.yaml · 内参</text>
+    <text x="802.24" y="153.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">校正后的 BGR 图像、帧时间</text>
+    <path d="M373.76 147.6L395.76 147.6" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 143.85L395.76 147.6L390.76 151.35" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 147.6L794.24 147.6" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 143.85L794.24 147.6L789.24 151.35" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="101.9" width="366.48" height="91.4" rx="7" fill="#fef7f1" stroke="#facba9" stroke-width="1.1" />
+    <text x="584" y="126.98" font-size="16" font-weight="600" text-anchor="middle" fill="#9c5d30">图像采集与校正</text>
+    <text x="584" y="151.42" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">et3_camera_pipeline</text>
+    <text x="584" y="176.22" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">宿主机 · 去畸变</text>
+    <path d="M5 210.2H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="258.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">校正图像</text>
+    <text x="8" y="282.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">EGA 车辆、装甲板及数字模型</text>
+    <text x="802.24" y="258.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">车辆框、轨迹 ID</text>
+    <text x="802.24" y="282.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">装甲板类别、置信度</text>
+    <path d="M373.76 264.9L395.76 264.9" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 261.15L395.76 264.9L390.76 268.65" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 264.9L794.24 264.9" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 261.15L794.24 264.9L789.24 268.65" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="219.2" width="366.48" height="91.4" rx="7" fill="#fef7f1" stroke="#facba9" stroke-width="1.1" />
+    <text x="584" y="244.28" font-size="16" font-weight="600" text-anchor="middle" fill="#9c5d30">车辆跟踪与身份识别</text>
+    <text x="584" y="268.72" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">inferer</text>
+    <text x="584" y="293.52" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">TensorRT · ByteTrack</text>
+    <path d="M5 319.6H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="379.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">车辆框底边中点、车框宽度</text>
+    <text x="8" y="404.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">内外参、检测结果、来源帧</text>
+    <text x="802.24" y="367.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">.logs/camera 共享目录</text>
+    <text x="802.24" y="392.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">state.json · 类别、位置、时间</text>
+    <text x="802.24" y="417.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">frame-*.jpg · 对应图像</text>
+    <path d="M373.76 386.7L395.76 386.7" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 382.95L395.76 386.7L390.76 390.45" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 386.7L794.24 386.7" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 382.95L794.24 386.7L789.24 390.45" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="328.6" width="366.48" height="116.2" rx="7" fill="#fef7f1" stroke="#facba9" stroke-width="1.1" />
+    <text x="584" y="353.68" font-size="16" font-weight="600" text-anchor="middle" fill="#9c5d30">反投影与快照</text>
+    <text x="584" y="378.12" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">write_result</text>
+    <text x="584" y="402.93" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">footprint_center</text>
+    <text x="584" y="427.73" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">地面高度 −0.47 m</text>
+    <path d="M5 453.8H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="501.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">state.json · 共享目录</text>
+    <text x="8" y="526.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_info · 已订阅</text>
+    <text x="8" y="551.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">et3.yaml · 类别映射表</text>
+    <text x="802.24" y="489.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera/observations</text>
+    <text x="802.24" y="514.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">CameraObservationArray</text>
+    <text x="802.24" y="538.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">阵营、车号、map 位置（m）</text>
+    <text x="802.24" y="563.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">置信度、位置有效标志</text>
+    <path d="M373.76 520.9L395.76 520.9" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 517.15L395.76 520.9L390.76 524.65" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 520.9L794.24 520.9" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 517.15L794.24 520.9L789.24 524.65" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="462.8" width="366.48" height="116.2" rx="7" fill="#fef7f1" stroke="#facba9" stroke-width="1.1" />
+    <text x="584" y="487.88" font-size="16" font-weight="600" text-anchor="middle" fill="#9c5d30">相机观测桥</text>
+    <text x="584" y="512.32" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">camera_bridge</text>
+    <text x="584" y="537.12" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">ROS 1 容器 · 20 ms 轮询</text>
+    <text x="584" y="561.92" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">检查时效并映射类别</text>
+    <path d="M5 588H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="648.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">海康 SDK、相机配置</text>
+    <text x="802.24" y="623.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera/image_raw · Image</text>
+    <text x="802.24" y="648.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera/camera_info · CameraInfo</text>
+    <text x="802.24" y="673.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/tf_static · 有外参时</text>
+    <path d="M373.76 642.7L395.76 642.7" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 638.95L395.76 642.7L390.76 646.45" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 642.7L794.24 642.7" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 638.95L794.24 642.7L789.24 646.45" stroke="#9c5d30" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="597" width="366.48" height="91.4" rx="7" fill="#fef7f1" stroke="#facba9" stroke-width="1.1" />
+    <text x="584" y="622.08" font-size="16" font-weight="600" text-anchor="middle" fill="#9c5d30">独立相机驱动</text>
+    <text x="584" y="646.52" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">hikrobot_camera.py</text>
+    <text x="584" y="671.32" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">可选 · camera.launch</text>
+    <path d="M5 697.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="7" y="727.52" font-size="15" font-weight="400" text-anchor="start" fill="#666666">主链路通过 state.json 跨进程传递观测。独立的 ROS 1 相机驱动不参与这条链路。</text>
+  </g>
+  <g id="serial" transform="translate(40 1718)" aria-label="串口  /  无线电接收与裁判收发">
+    <text x="6" y="31.04" font-size="17" font-weight="600" text-anchor="start" fill="#428454">串口  /  无线电接收与裁判收发</text>
+    <text x="1162" y="30.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">相对话题前缀  /radar/</text>
+    <path d="M5 45H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输入</text>
+    <text x="584" y="70.68" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">处理模块</text>
+    <text x="802.24" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输出</text>
+    <path d="M5 85H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="165.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">ET3_RADIO_TTY</text>
+    <text x="8" y="190.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">位置帧 0x0A01</text>
+    <text x="8" y="215.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">扩展状态与比赛信息</text>
+    <text x="802.24" y="116.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/position · Position</text>
+    <text x="802.24" y="140.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">敌方 6 槽 · 赛场坐标（cm）</text>
+    <text x="802.24" y="165.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/field_positions</text>
+    <text x="802.24" y="190.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/state · radio/password</text>
+    <text x="802.24" y="215.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_info</text>
+    <text x="802.24" y="240.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_status</text>
+    <text x="802.24" y="264.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_result · radio/status</text>
+    <path d="M373.76 184.8L395.76 184.8" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 181.05L395.76 184.8L390.76 188.55" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 184.8L794.24 184.8" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 181.05L794.24 184.8L789.24 188.55" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="139.1" width="366.48" height="91.4" rx="7" fill="#f4fbf5" stroke="#b8e7c3" stroke-width="1.1" />
+    <text x="584" y="164.18" font-size="16" font-weight="600" text-anchor="middle" fill="#428454">无线电接收</text>
+    <text x="584" y="188.63" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">serial_receiver.py</text>
+    <text x="584" y="213.43" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">节点 radio · 只读</text>
+    <path d="M5 284.6H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="365.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">ET3_REFEREE_TTY</text>
+    <text x="8" y="390.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">比赛、机器人与交互数据</text>
+    <text x="802.24" y="315.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/state · RefereeState</text>
+    <text x="802.24" y="340.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/match_status</text>
+    <text x="802.24" y="365.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/match_result</text>
+    <text x="802.24" y="390.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/interaction</text>
+    <text x="802.24" y="414.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/status</text>
+    <text x="802.24" y="439.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_info · MatchInfo</text>
+    <path d="M373.76 372L395.76 372" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 368.25L395.76 372L390.76 375.75" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 372L794.24 372" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 368.25L794.24 372L789.24 375.75" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="326.3" width="366.48" height="91.4" rx="7" fill="#f4fbf5" stroke="#b8e7c3" stroke-width="1.1" />
+    <text x="584" y="351.38" font-size="16" font-weight="600" text-anchor="middle" fill="#428454">裁判下行解析</text>
+    <text x="584" y="375.82" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">referee_link.py</text>
+    <text x="584" y="400.62" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">节点 referee_link · 接收</text>
+    <path d="M5 459.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="507.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio 或 referee_link</text>
+    <text x="8" y="532.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">己方颜色、比赛时间</text>
+    <text x="802.24" y="507.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera_bridge · 订阅</text>
+    <text x="802.24" y="532.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">fusion · 确定敌方槽位和坐标方向</text>
+    <path d="M373.76 514.1L395.76 514.1" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 510.35L395.76 514.1L390.76 517.85" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 514.1L794.24 514.1" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 510.35L794.24 514.1L789.24 517.85" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="468.4" width="366.48" height="91.4" rx="7" fill="#f4fbf5" stroke="#b8e7c3" stroke-width="1.1" />
+    <text x="584" y="493.48" font-size="16" font-weight="600" text-anchor="middle" fill="#428454">比赛信息分发</text>
+    <text x="584" y="517.93" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">radio/match_info</text>
+    <text x="584" y="542.73" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">共享话题 · MatchInfo</text>
+    <path d="M5 568.8H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="616.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">fusion/targets · 融合目标</text>
+    <text x="8" y="641.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">裁判下行状态、radio/password</text>
+    <text x="8" y="666.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/armor_fortify_request</text>
+    <text x="802.24" y="616.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">裁判串口 · 0x0305 小地图</text>
+    <text x="802.24" y="641.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">0x0121 决策 · 0x0297 哨兵位置</text>
+    <text x="802.24" y="666.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">referee_link/markers</text>
+    <path d="M373.76 635.9L395.76 635.9" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 632.15L395.76 635.9L390.76 639.65" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 635.9L794.24 635.9" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 632.15L794.24 635.9L789.24 639.65" stroke="#428454" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="577.8" width="366.48" height="116.2" rx="7" fill="#f4fbf5" stroke="#b8e7c3" stroke-width="1.1" />
+    <text x="584" y="602.88" font-size="16" font-weight="600" text-anchor="middle" fill="#428454">裁判上行与显示</text>
+    <text x="584" y="627.33" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">referee_link.py</text>
+    <text x="584" y="652.12" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">节点 referee_link · 发送</text>
+    <text x="584" y="676.92" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">map 米转赛场厘米</text>
+    <path d="M5 703H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="7" y="733.12" font-size="15" font-weight="400" text-anchor="start" fill="#666666">start.sh 按环境变量独立启用两个串口。裁判下行与上行在同一节点内处理。</text>
+  </g>
+  <g id="fusion" transform="translate(40 2483)" aria-label="融合与显示  /  目标身份和坐标">
+    <text x="6" y="31.04" font-size="17" font-weight="600" text-anchor="start" fill="#975377">融合与显示  /  目标身份和坐标</text>
+    <text x="1162" y="30.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">相对话题前缀  /radar/</text>
+    <path d="M5 45H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输入</text>
+    <text x="584" y="70.68" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">处理模块</text>
+    <text x="802.24" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输出</text>
+    <path d="M5 85H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="132.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera/observations</text>
+    <text x="8" y="157.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">阵营、车号、有效位置</text>
+    <text x="8" y="182.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">tracks · 实测轨迹</text>
+    <text x="802.24" y="132.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">轨迹 ID 对应的目标槽位</text>
+    <text x="802.24" y="157.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">相机与雷达共用的滤波状态</text>
+    <text x="802.24" y="182.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">时间差 ≤ 1 s，距离 ≤ 0.9 m</text>
+    <path d="M373.76 152.1L395.76 152.1" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 148.35L395.76 152.1L390.76 155.85" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 152.1L794.24 152.1" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 148.35L794.24 152.1L789.24 155.85" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="94" width="366.48" height="116.2" rx="7" fill="#fef5fa" stroke="#f6c3dd" stroke-width="1.1" />
+    <text x="584" y="119.08" font-size="16" font-weight="600" text-anchor="middle" fill="#975377">观测关联</text>
+    <text x="584" y="143.53" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">fusion</text>
+    <text x="584" y="168.33" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">同一节点内 · 时空匹配</text>
+    <text x="584" y="193.13" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">最近邻与历史投票</text>
+    <path d="M5 219.2H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="267.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/position · 赛场厘米</text>
+    <text x="8" y="291.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radio/match_info · 己方颜色</text>
+    <text x="802.24" y="267.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">敌方目标坐标 · map 米</text>
+    <text x="802.24" y="291.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">己方颜色未知时跳过</text>
+    <path d="M373.76 273.9L395.76 273.9" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 270.15L395.76 273.9L390.76 277.65" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 273.9L794.24 273.9" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 270.15L794.24 273.9L789.24 277.65" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="228.2" width="366.48" height="91.4" rx="7" fill="#fef5fa" stroke="#f6c3dd" stroke-width="1.1" />
+    <text x="584" y="253.28" font-size="16" font-weight="600" text-anchor="middle" fill="#975377">无线电坐标转换</text>
+    <text x="584" y="277.72" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">fusion</text>
+    <text x="584" y="302.52" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">同一节点内 · 敌方槽位映射</text>
+    <path d="M5 328.6H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="388.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">有效观测与滤波状态</text>
+    <text x="8" y="413.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">相机、无线电超时 1 s</text>
+    <text x="8" y="438.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">激光雷达超时 1.5 s</text>
+    <text x="802.24" y="376.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">fusion/targets · FusionTargetArray</text>
+    <text x="802.24" y="401.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">12 槽 · 20 Hz · map 坐标</text>
+    <text x="802.24" y="426.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">位置、速度、来源、观测龄、有效性</text>
+    <text x="802.24" y="450.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">fusion/markers · MarkerArray</text>
+    <path d="M373.76 408.1L395.76 408.1" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 404.35L395.76 408.1L390.76 411.85" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 408.1L794.24 408.1" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 404.35L794.24 408.1L789.24 411.85" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="337.6" width="366.48" height="141" rx="7" fill="#fef5fa" stroke="#f6c3dd" stroke-width="1.1" />
+    <text x="584" y="362.68" font-size="16" font-weight="600" text-anchor="middle" fill="#975377">逐目标选择与预测</text>
+    <text x="584" y="387.12" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">fusion</text>
+    <text x="584" y="411.93" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">有效无线电优先</text>
+    <text x="584" y="436.73" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">其次为相机与已关联轨迹</text>
+    <text x="584" y="461.53" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">可回退到单源</text>
+    <path d="M5 487.6H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="523.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">state.json · frame-*.jpg</text>
+    <text x="8" y="547.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">tracks · fusion/targets</text>
+    <text x="8" y="572.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">RM2026.pcd</text>
+    <text x="802.24" y="535.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">相机画面、地图与轨迹</text>
+    <text x="802.24" y="560.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">融合有效目标统计</text>
+    <path d="M373.76 542.3L395.76 542.3" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 538.55L395.76 542.3L390.76 546.05" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 542.3L794.24 542.3" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 538.55L794.24 542.3L789.24 546.05" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="496.6" width="366.48" height="91.4" rx="7" fill="#fef5fa" stroke="#f6c3dd" stroke-width="1.1" />
+    <text x="584" y="521.68" font-size="16" font-weight="600" text-anchor="middle" fill="#975377">本机监控</text>
+    <text x="584" y="546.12" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">camera_dashboard.py</text>
+    <text x="584" y="570.92" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">Qt · 当前底图为 PCD</text>
+    <path d="M5 597H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="628.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">雷达模式 · background、TF</text>
+    <text x="8" y="652.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">foreground/{high,low}_cloud</text>
+    <text x="8" y="677.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">markers/{high,low,tracks}</text>
+    <text x="8" y="702.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">无雷达模式 · fusion/markers</text>
+    <text x="802.24" y="652.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">radar.rviz · 点云与轨迹</text>
+    <text x="802.24" y="677.68" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera_radio.rviz · 融合标记</text>
+    <path d="M373.76 659.6L395.76 659.6" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 655.85L395.76 659.6L390.76 663.35" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 659.6L794.24 659.6" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 655.85L794.24 659.6L789.24 663.35" stroke="#975377" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="613.9" width="366.48" height="91.4" rx="7" fill="#fef5fa" stroke="#f6c3dd" stroke-width="1.1" />
+    <text x="584" y="638.98" font-size="16" font-weight="600" text-anchor="middle" fill="#975377">点云与标记显示</text>
+    <text x="584" y="663.42" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">RViz</text>
+    <text x="584" y="688.22" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">随启动模式切换配置</text>
+    <path d="M5 722.2H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="7" y="752.33" font-size="15" font-weight="400" text-anchor="start" fill="#666666">激光雷达轨迹先借助相机身份完成关联。相机暂时失效后，已关联的轨迹仍可单独更新目标。</text>
+  </g>
+  <g id="tools" transform="translate(40 3267)" aria-label="启动、建图与标定  /  配置依赖">
+    <text x="6" y="31.04" font-size="17" font-weight="600" text-anchor="start" fill="#67549a">启动、建图与标定  /  配置依赖</text>
+    <text x="1162" y="30.32" font-size="15" font-weight="400" text-anchor="end" fill="#666666">相对话题前缀  /radar/</text>
+    <path d="M5 45H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输入</text>
+    <text x="584" y="70.68" font-size="16" font-weight="600" text-anchor="middle" fill="#1a1c1f">处理模块</text>
+    <text x="802.24" y="70.68" font-size="16" font-weight="600" text-anchor="start" fill="#1a1c1f">输出</text>
+    <path d="M5 85H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="132.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">et3.yaml · fusion.input_mode</text>
+    <text x="8" y="157.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">串口环境变量、启动选项</text>
+    <text x="802.24" y="120.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera_lidar → radar.launch</text>
+    <text x="802.24" y="145.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">camera_radio → camera_radio.launch</text>
+    <text x="802.24" y="170.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">宿主相机流程、可选监控窗口</text>
+    <path d="M373.76 139.7L395.76 139.7" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 135.95L395.76 139.7L390.76 143.45" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 139.7L794.24 139.7" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 135.95L794.24 139.7L789.24 143.45" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="94.0" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="119.08" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">启动编排</text>
+    <text x="584" y="143.52" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">control.sh → start.sh</text>
+    <text x="584" y="168.32" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">宿主机 · Docker Compose</text>
+    <path d="M5 194.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="225.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/ws_points_raw</text>
+    <text x="8" y="250.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/enable</text>
+    <text x="8" y="275.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/reset</text>
+    <text x="8" y="299.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/save · 服务</text>
+    <text x="802.24" y="225.48" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/cloud</text>
+    <text x="802.24" y="250.28" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/pose</text>
+    <text x="802.24" y="275.08" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/lidar_capture/status</text>
+    <text x="802.24" y="299.88" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">.logs/lidar_capture/*.pcd</text>
+    <path d="M373.76 257L395.76 257" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 253.25L395.76 257L390.76 260.75" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 257L794.24 257" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 253.25L794.24 257L789.24 260.75" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="211.3" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="236.38" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">采图建图</text>
+    <text x="584" y="260.83" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">lidar_capture_mapper</text>
+    <text x="584" y="285.62" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">独立工具 · 增量 GICP</text>
+    <path d="M5 319.6H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="367.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">/ws_points_raw · 当前扫描</text>
+    <text x="8" y="392.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">gicp_map_pcd · 场地地图</text>
+    <text x="802.24" y="367.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">et3.yaml · GICP 初始平移和旋转</text>
+    <text x="802.24" y="392.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">下一次启动生效</text>
+    <path d="M373.76 374.3L395.76 374.3" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 370.55L395.76 374.3L390.76 378.05" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 374.3L794.24 374.3" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 370.55L794.24 374.3L789.24 378.05" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="328.6" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="353.68" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">辅助配准</text>
+    <text x="584" y="378.12" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">gicp_assist.py</text>
+    <text x="584" y="402.93" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">独立工具 · 人工调整初值</text>
+    <path d="M5 429H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="476.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">棋盘图像、参考点像素</text>
+    <text x="8" y="501.78" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">对应 map 三维坐标</text>
+    <text x="802.24" y="464.58" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">intrinsics.yaml · 内参</text>
+    <text x="802.24" y="489.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">extrinsics.yaml · 外参</text>
+    <text x="802.24" y="514.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">laboratory.yaml · 合并参数</text>
+    <path d="M373.76 483.7L395.76 483.7" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 479.95L395.76 483.7L390.76 487.45" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 483.7L794.24 483.7" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 479.95L794.24 483.7L789.24 487.45" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="438" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="463.08" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">相机内外参标定</text>
+    <text x="584" y="487.52" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">camera_calibration.py</text>
+    <text x="584" y="512.33" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">棋盘标定 · 参考点 PnP</text>
+    <path d="M5 538.4H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="586.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">棋盘位姿序列、雷达位姿序列</text>
+    <text x="8" y="611.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">相机内参</text>
+    <text x="802.24" y="586.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">lidar_extrinsics.yaml</text>
+    <text x="802.24" y="611.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">T_lidar_cam · 相机到雷达</text>
+    <path d="M373.76 593.1L395.76 593.1" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 589.35L395.76 593.1L390.76 596.85" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 593.1L794.24 593.1" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 589.35L794.24 593.1L789.24 596.85" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="547.4" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="572.48" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">相机与雷达手眼标定</text>
+    <text x="584" y="596.92" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">camera_lidar_calibration.py</text>
+    <text x="584" y="621.72" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">时间配对 · 手眼求解</text>
+    <path d="M5 647.8H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="8" y="683.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">extrinsics · T_map_lidar</text>
+    <text x="8" y="708.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">station_pose.py → station_pose.json</text>
+    <text x="8" y="732.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">手眼变换或已有外参</text>
+    <text x="802.24" y="683.38" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">et3.yaml · 下次配准初值</text>
+    <text x="802.24" y="708.18" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">extrinsics.yaml · map 到相机</text>
+    <text x="802.24" y="732.98" font-size="16" font-weight="400" text-anchor="start" fill="#1a1c1f">laboratory.yaml · 固定站位参数</text>
+    <path d="M373.76 702.5L395.76 702.5" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M390.76 698.75L395.76 702.5L390.76 706.25" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M772.24 702.5L794.24 702.5" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <path d="M789.24 698.75L794.24 702.5L789.24 706.25" stroke="#67549a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <rect x="400.76" y="656.8" width="366.48" height="91.4" rx="7" fill="#f8f6fe" stroke="#d3c4f7" stroke-width="1.1" />
+    <text x="584" y="681.88" font-size="16" font-weight="600" text-anchor="middle" fill="#67549a">固定站位同步</text>
+    <text x="584" y="706.32" font-size="15" font-weight="400" text-anchor="middle" fill="#1a1c1f">station_config.py</text>
+    <text x="584" y="731.12" font-size="15" font-weight="400" text-anchor="middle" fill="#666666">雷达就绪后、相机启动前</text>
+    <path d="M5 757.2H1163" stroke="#d3d4d4" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    <text x="7" y="787.32" font-size="15" font-weight="400" text-anchor="start" fill="#666666">建图生成的 PCD 需选作定位或背景地图才会生效。站位同步在雷达模式启动时执行。</text>
+  </g>
+</svg>

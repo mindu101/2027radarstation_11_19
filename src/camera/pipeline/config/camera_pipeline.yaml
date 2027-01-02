@@ -51,4 +51,5 @@ output:
    field_width_m: 28.0          # 仅用于快照元数据，实际坐标以标定 map 为准
    field_height_m: 15.0
    projection_height_m: -0.47     # 反投影参考点所在高度，地面目标取 0
-   projection_point: "bottom_center"  # bottom_center 或 center；center 需配合车辆中心高度
+   projection_point: "footprint_center"  # 地面车体中心，可切回 bottom_center 或 center
+   footprint_width_ratio: 0.65    # 沿视线向远处补偿的车宽比例，仿真初值，实场需复核
